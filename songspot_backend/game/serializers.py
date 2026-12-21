@@ -138,6 +138,25 @@ class GuessSerializer(serializers.Serializer):
     guess_artist = serializers.CharField(required=False, allow_blank=True, default='')
 
 
+class NextSongRequestSerializer(serializers.Serializer):
+    """
+    The body of POST /api/game/next-song/. See NextSongView.
+
+    The lists are capped by the view (most recent kept); the bound here only
+    stops a request from making the server parse an absurd amount of JSON.
+    """
+    playlist = serializers.UUIDField(required=False, allow_null=True)
+    artist = serializers.CharField(required=False, allow_blank=True, default='')
+    artist_id = serializers.IntegerField(required=False, allow_null=True)
+    mix = serializers.BooleanField(required=False, default=False)
+    exclude = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list, max_length=1000,
+    )
+    recent = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list, max_length=1000,
+    )
+
+
 class GameScoreSubmitSerializer(serializers.Serializer):
     genre = serializers.CharField(required=False, allow_blank=True, default='')
     artist_filter = serializers.CharField(required=False, allow_blank=True, default='')

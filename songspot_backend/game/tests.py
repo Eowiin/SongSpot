@@ -248,6 +248,57 @@ class NextSongViewTests(APITestCase):
             self.assertEqual(response.status_code, status.HTTP_200_OK)
             self.assertNotEqual(response.data['id'], exclude)
 
+    def _post(self, **body: Any) -> Any:
+        return self.client.post(f'{self.url}?v=2', body, format='json')
+
+    def test_post_takes_the_same_request_as_a_json_body(self) -> None:
+        response = self._post(playlist=str(self.rock_playlist.id))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], str(self.rock.id))
+        self.assertIn('round_token', response.data)
+
+    def test_post_excludes_this_games_songs(self) -> None:
+        for _ in range(5):
+            response = self._post(playlist=str(self.pop_playlist.id), exclude=[str(self.pop1.id)])
+            self.assertEqual(response.data['id'], str(self.pop2.id))
+
+    def test_songs_from_earlier_games_are_avoided_while_others_remain(self) -> None:
+        for _ in range(5):
+            response = self._post(playlist=str(self.pop_playlist.id), recent=[str(self.pop1.id)])
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data['id'], str(self.pop2.id))
+
+    def test_earlier_games_come_back_rather_than_ending_the_game(self) -> None:
+        # pop2 was played in this game, pop1 in an earlier one: pop1 is all
+        # that is left, so it plays instead of a "no more songs" 404.
+        response = self._post(
+            playlist=str(self.pop_playlist.id),
+            exclude=[str(self.pop2.id)],
+            recent=[str(self.pop1.id)],
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], str(self.pop1.id))
+
+    def test_this_games_songs_still_never_repeat(self) -> None:
+        response = self._post(
+            playlist=str(self.pop_playlist.id),
+            exclude=[str(self.pop1.id), str(self.pop2.id)],
+            recent=[str(self.pop1.id)],
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_lists_well_past_the_old_url_limit_are_accepted(self) -> None:
+        import uuid as uuid_mod
+        # 300 IDs is ~12 KB: a 414 from nginx as a query string.
+        recent = [str(uuid_mod.uuid4()) for _ in range(299)] + [str(self.pop1.id)]
+        response = self._post(playlist=str(self.pop_playlist.id), recent=recent)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], str(self.pop2.id))
+
+    def test_post_rejects_ids_that_are_not_track_ids(self) -> None:
+        response = self._post(playlist=str(self.pop_playlist.id), recent=['not-a-uuid'])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_404_when_playlist_is_empty(self) -> None:
         empty = Playlist.objects.create(name='Empty', category='kpop')
         response = self.client.get(self.url, {'playlist': str(empty.id)})
