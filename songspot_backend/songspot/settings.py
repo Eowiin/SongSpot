@@ -396,11 +396,14 @@ FCM_SERVICE_ACCOUNT_JSON = os.environ.get('FCM_SERVICE_ACCOUNT_JSON')
 
 # Sentry error monitoring (only active in production, when DEBUG=False)
 if not DEBUG and os.environ.get('SENTRY_DSN'):
+    from sentry_sdk.scrubber import EventScrubber
+    from .sentry_scrubbing import SENTRY_DENYLIST
     sentry_sdk.init(
         dsn=os.environ.get('SENTRY_DSN'),
         traces_sample_rate=0.1,
         profiles_sample_rate=0.1,
         send_default_pii=False,
+        event_scrubber=EventScrubber(denylist=SENTRY_DENYLIST, recursive=True),
         environment=os.environ.get('SENTRY_ENVIRONMENT', 'production'),
         release=os.environ.get('APP_VERSION', '1.0.0'),
     )
