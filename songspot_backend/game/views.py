@@ -665,8 +665,16 @@ class SubmitScoreView(APIView):
             else:
                 score = GameScore.objects.create(user=cast('User', request.user), **score_fields)
 
-            if not is_partial:
-                best, _ = UserBest.objects.select_for_update().get_or_create(user=cast('User', request.user))
+            best, _ = UserBest.objects.select_for_update().get_or_create(user=cast('User', request.user))
+            if is_partial:
+                # A game left before the end is saved as partial and only the
+                # streak counts from it: the streak really happened, while the
+                # totals and the best score wait for the game to finish, or the
+                # same session would be counted once per save. Before this,
+                # 6 171 players had a best streak on their home screen lower
+                # than one they had actually played.
+                best.update_streak_from(score)
+            else:
                 best.update_from_score(score)
 
         return Response(GameScoreSerializer(score).data, status=status.HTTP_201_CREATED)

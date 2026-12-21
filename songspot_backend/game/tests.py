@@ -468,6 +468,39 @@ class SubmitScoreViewTests(APITestCase):
         for field in ('id', 'genre', 'songs_played', 'songs_correct', 'best_streak', 'total_score'):
             self.assertIn(field, response.data)
 
+    def test_unfinished_game_counts_for_the_best_streak_only(self) -> None:
+        session = '6f1c2a52-4b0f-4c55-9a3e-8f6f4b8c1d10'
+        self.client.post(self.url, self._payload(
+            session_uuid=session, is_partial=True, best_streak=9, total_score=500, songs_played=12,
+        ), format='json')
+        best = UserBest.objects.get(user=self.user)
+        self.assertEqual(best.best_streak_overall, 9)
+        self.assertEqual(best.per_genre['pop']['best_streak'], 9)
+        # The rest waits for the game to finish.
+        self.assertEqual(best.best_score_overall, 0)
+        self.assertEqual(best.total_songs_played, 0)
+
+        # Saving the same unfinished game again changes nothing twice.
+        self.client.post(self.url, self._payload(
+            session_uuid=session, is_partial=True, best_streak=9, total_score=520, songs_played=13,
+        ), format='json')
+        best.refresh_from_db()
+        self.assertEqual(best.total_songs_played, 0)
+
+        # Finishing it counts the totals once.
+        self.client.post(self.url, self._payload(
+            session_uuid=session, is_partial=False, best_streak=9, total_score=600, songs_played=15,
+        ), format='json')
+        best.refresh_from_db()
+        self.assertEqual(best.best_score_overall, 600)
+        self.assertEqual(best.total_songs_played, 15)
+        self.assertEqual(best.best_streak_overall, 9)
+
+    def test_unfinished_game_never_lowers_the_best_streak(self) -> None:
+        self.client.post(self.url, self._payload(best_streak=12), format='json')
+        self.client.post(self.url, self._payload(is_partial=True, best_streak=3), format='json')
+        self.assertEqual(UserBest.objects.get(user=self.user).best_streak_overall, 12)
+
     def test_second_better_score_updates_user_best(self) -> None:
         self.client.post(self.url, self._payload(total_score=100), format='json')
         self.client.post(self.url, self._payload(total_score=300, best_streak=10), format='json')

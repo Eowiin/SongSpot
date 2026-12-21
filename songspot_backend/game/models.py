@@ -670,6 +670,22 @@ class UserBest(models.Model):
     def __str__(self) -> str:
         return f"{self.user.username} — best {self.best_score_overall}"
 
+    def update_streak_from(self, score: 'GameScore') -> bool:
+        """Raise the best streaks to this game's, leaving every other figure alone."""
+        changed = False
+        if score.best_streak > self.best_streak_overall:
+            self.best_streak_overall = score.best_streak
+            changed = True
+        if score.genre:
+            entry = self.per_genre.get(score.genre, {'best_score': 0, 'best_streak': 0, 'songs_played': 0})
+            if score.best_streak > entry['best_streak']:
+                entry['best_streak'] = score.best_streak
+                self.per_genre[score.genre] = entry
+                changed = True
+        if changed:
+            self.save(update_fields=['best_streak_overall', 'per_genre'])
+        return changed
+
     def update_from_score(self, score: 'GameScore') -> bool:
         changed = False
         if score.total_score > self.best_score_overall:
