@@ -133,6 +133,34 @@ SOURCES = {
     'rap_fr':     [9563400362, 5175061384, 4676814864, 1182010551, 3272614282],
     # Yannick, the Soul & Funk editor: disco, funk and the party sets.
     'disco':      [2015058202, 3798795702, 5505174422, 4699436964],
+
+    # Decades, from the same editors' decade sets: Laeti's hits, pop, party
+    # and happy hits, Rod's rock, Laeti's dance, Ayoub's R&B and rap,
+    # Yannick's soul, Camojada's Latin, and the French editors' sets (Bleu
+    # Blanc Hits, Rapstars, Carré VIP), since the app started out for French
+    # players. Not the Electronic editor's decade sets: they are deep cuts
+    # (Electropolis); the Dance ones cover what a blind test needs.
+    #
+    # Unique songs per decade in December 2026, before the playability
+    # filters: 60s 290, 70s 308, 80s 465, 90s 486, 2000s 511, 2010s 577,
+    # 2020s 601. The two oldest are the thinnest and still above Bollywood
+    # and J-pop.
+    'decade_1960s': [620264073, 8962730322, 1437011185, 8462280522, 14597757781,
+                     9002635962, 944752975],
+    'decade_1970s': [1470022445, 756018311, 1405240385, 8374111862, 8403499142,
+                     8877326262, 821019291],
+    'decade_1980s': [867825522, 8512471762, 1913763402, 8621268482, 1413309725,
+                     8974688542, 8802867742, 7365666824, 5172233424, 791349661],
+    'decade_1990s': [878989033, 8311123682, 2322259622, 1728093421, 4135981802,
+                     5014738124, 1724212365, 7560677202, 1051470831, 1182010551],
+    'decade_2000s': [248297032, 8326097522, 1977689462, 1419215845, 4135818362,
+                     2021626162, 4676818664, 6987556164, 713806955, 4676814864],
+    'decade_2010s': [14917741483, 8282573142, 715215865, 1057779131, 2159765062,
+                     5411628342, 7662551722, 5174094184, 1162725851, 5175061384,
+                     10039276362],
+    'decade_2020s': [13650084141, 13650203641, 13693489781, 13651021241,
+                     15150790963, 12547421383, 13668653381, 1139670951, 9563400362,
+                     12450119263],
 }
 
 PAGE_SIZE = 100

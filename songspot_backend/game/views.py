@@ -20,6 +20,7 @@ from .models import (
     Playlist,
     DuelMatch, UserElo,
     CATEGORY_CHOICES,
+    DECADE_CATEGORIES,
 )
 from .serializers import (
     ArtistSerializer,
@@ -64,15 +65,23 @@ def _client_version(request: Request) -> int:
         return 1
 
 class PlaylistListView(APIView):
-    """Return all playlists that have at least one track."""
+    """
+    Return all playlists that have at least one track.
+
+    Genres first, by name, then the decades oldest first: by name alone,
+    "2010s" sorted ahead of "Afrobeats" and "80s" after "2020s". Apps list
+    categories in the order given here.
+    """
     permission_classes = [AllowAny]
 
     def get(self, request: Request) -> Response:
-        playlists = (
+        playlists = sorted(
             Playlist.objects
             .annotate(num_tracks=Count('playlist_tracks'))
-            .filter(num_tracks__gt=0)
-            .order_by('name')
+            .filter(num_tracks__gt=0),
+            key=lambda p: (
+                (1, p.category) if p.category in DECADE_CATEGORIES else (0, p.name.casefold())
+            ),
         )
         result = [
             {

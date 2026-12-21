@@ -200,6 +200,18 @@ class PlaylistListViewTests(APITestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_genres_by_name_then_decades_oldest_first(self) -> None:
+        for category, name in [('decade_2010s', '2010s'), ('decade_1980s', '80s'), ('afrobeats', 'Afrobeats')]:
+            playlist = Playlist.objects.create(name=name, category=category)
+            PlaylistTrack.objects.create(
+                playlist=playlist, track=_make_track(title=f'{name} Song'), order_in_playlist=1,
+            )
+        response = self.client.get(self.url)
+        self.assertEqual(
+            [r['name'] for r in response.data],
+            ['Afrobeats', 'Hip-Hop / Rap', 'Pop', '80s', '2010s'],
+        )
+
     def test_each_entry_has_required_fields(self) -> None:
         response = self.client.get(self.url)
         for entry in response.data:

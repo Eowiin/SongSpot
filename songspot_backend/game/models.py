@@ -365,7 +365,20 @@ CATEGORY_CHOICES = [
     ('jpop', 'J-pop'),
     ('bollywood', 'Bollywood'),
     ('disco', 'Disco / Funk / Soul'),
+    # Decades: the same editorial sources, cut by era instead of genre.
+    # Listed after the genres, oldest first, wherever categories are listed.
+    ('decade_1960s', '60s'),
+    ('decade_1970s', '70s'),
+    ('decade_1980s', '80s'),
+    ('decade_1990s', '90s'),
+    ('decade_2000s', '2000s'),
+    ('decade_2010s', '2010s'),
+    ('decade_2020s', '2020s'),
 ]
+
+#: Categories that cut the catalogue by era. Their songs are also in the genre
+#: categories, so the all-genre mix leaves them out (see pools.mix_weights).
+DECADE_CATEGORIES = frozenset(key for key, _ in CATEGORY_CHOICES if key.startswith('decade_'))
 
 
 class Playlist(models.Model):

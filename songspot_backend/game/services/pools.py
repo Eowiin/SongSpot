@@ -24,7 +24,7 @@ from uuid import UUID
 from django.db.models import Count, QuerySet
 from django.utils import timezone
 
-from game.models import GameScore, Playlist, PlaylistTrack, Track
+from game.models import DECADE_CATEGORIES, GameScore, Playlist, PlaylistTrack, Track
 from game.services import catalog
 from game.services.cache_utils import cache_get, cache_set
 
@@ -126,6 +126,9 @@ def mix_weights() -> dict[str, float]:
     stocked = list(
         Playlist.objects
         .exclude(category__isnull=True).exclude(category='')
+        # A decade repeats songs the genres already hold, and would make
+        # them twice as likely to come up.
+        .exclude(category__in=DECADE_CATEGORIES)
         .annotate(size=Count('playlist_tracks'))
         .filter(size__gt=0)
         .values_list('id', 'category', 'size')

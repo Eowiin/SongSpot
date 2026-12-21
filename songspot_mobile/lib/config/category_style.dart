@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'app_theme.dart';
 
+/// Whether a category cuts the catalogue by era rather than by genre.
+bool isDecade(String? category) => category?.startsWith('decade_') ?? false;
+
 /// The colour a category is shown in, wherever it appears: the home screen's
 /// genre row and the category grid.
 Color categoryColor(String? category) => switch (category) {
@@ -18,6 +21,14 @@ Color categoryColor(String? category) => switch (category) {
       'afrobeats' => const Color(0xFFFFC107),
       'jpop' => const Color(0xFFF48FB1),
       'bollywood' => const Color(0xFFFF7043),
+      // Decades: one hue each, cooler as they get older.
+      'decade_1960s' => const Color(0xFF8D6E63),
+      'decade_1970s' => const Color(0xFFAB47BC),
+      'decade_1980s' => const Color(0xFF7E57C2),
+      'decade_1990s' => const Color(0xFF5C6BC0),
+      'decade_2000s' => const Color(0xFF26A69A),
+      'decade_2010s' => const Color(0xFF66BB6A),
+      'decade_2020s' => const Color(0xFFFFA726),
       _ => AppTheme.primaryColor,
     };
 
@@ -37,5 +48,6 @@ IconData categoryIcon(String? category) => switch (category) {
       'afrobeats' => Icons.celebration_rounded,
       'jpop' => Icons.spa_rounded,
       'bollywood' => Icons.movie_rounded,
+      _ when isDecade(category) => Icons.history_rounded,
       _ => Icons.library_music_rounded,
     };
