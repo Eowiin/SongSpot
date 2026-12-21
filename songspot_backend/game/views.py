@@ -23,6 +23,7 @@ from .models import (
 )
 from .serializers import (
     ArtistSerializer,
+    known_for_homonyms,
     GuessSerializer,
     TrackAnswerSerializer,
     TrackRoundSerializer,
@@ -447,10 +448,15 @@ class ArtistListView(APIView):
             except ValueError:
                 return Response({'detail': 'Invalid offset'}, status=400)
             page = search('artists', q, offset=offset)
-            page['results'] = ArtistSerializer(page.pop('rows'), many=True).data
+            rows = page.pop('rows')
+            page['results'] = ArtistSerializer(
+                rows, many=True, context={'known_for': known_for_homonyms(rows)},
+            ).data
             return Response(page)
         artists = catalog.search_artists(q, limit=30)
-        return Response(ArtistSerializer(artists, many=True).data)
+        return Response(ArtistSerializer(
+            artists, many=True, context={'known_for': known_for_homonyms(artists)},
+        ).data)
 
 
 class ArtistTrendingView(APIView):

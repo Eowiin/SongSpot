@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:songspot_mobile/models/track.dart';
+import 'package:songspot_mobile/models/artist_info.dart';
 import 'package:songspot_mobile/models/category.dart';
 import 'package:songspot_mobile/models/game_score.dart';
 
@@ -274,6 +275,20 @@ void main() {
       expect(cb.bestScore, 0);
       expect(cb.bestStreak, 0);
       expect(cb.songsPlayed, 0);
+    });
+  });
+
+  group('ArtistInfo', () {
+    test('reads the homonym hint when the server sends one', () {
+      final a = ArtistInfo.fromJson(_json(
+          '{"name":"Mavi","deezer_id":10950790,"picture_url":null,"known_for":"High John"}'));
+      expect(a.knownFor, 'High John');
+      expect(a.deezerId, 10950790);
+    });
+
+    test('has no hint from an older server', () {
+      final a = ArtistInfo.fromJson(_json('{"name":"Clarent","deezer_id":11190156}'));
+      expect(a.knownFor, isNull);
     });
   });
 }

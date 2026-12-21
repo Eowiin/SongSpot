@@ -388,6 +388,14 @@ class _StylePickerScreenState extends State<StylePickerScreen> {
             : null,
       ),
       title: Text(artist.name, style: const TextStyle(color: AppTheme.textPrimary)),
+      subtitle: artist.knownFor == null
+          ? null
+          : Text(
+              artist.knownFor!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            ),
       trailing: IconButton(
         icon: Icon(
           isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
