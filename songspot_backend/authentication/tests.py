@@ -263,6 +263,28 @@ class RefreshTokenViewTests(APITestCase):
         self.assertIn('access', response.data)
         self.assertIn('refresh', response.data)
 
+    def test_refresh_records_activity_at_most_hourly(self) -> None:
+        from datetime import timedelta
+        from django.utils import timezone
+        self.assertIsNone(self.user.last_login)
+
+        self.client.post(self.refresh_url, {'refresh': str(self.refresh)}, format='json')
+        self.user.refresh_from_db()
+        first = self.user.last_login
+        self.assertIsNotNone(first)
+
+        # A second refresh within the hour does not write again.
+        self.client.post(self.refresh_url, {'refresh': str(self.refresh)}, format='json')
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.last_login, first)
+
+        # An older one is brought forward.
+        stale = timezone.now() - timedelta(hours=2)
+        User.objects.filter(pk=self.user.pk).update(last_login=stale)
+        self.client.post(self.refresh_url, {'refresh': str(self.refresh)}, format='json')
+        self.user.refresh_from_db()
+        self.assertGreater(self.user.last_login, stale)
+
     def test_refresh_token_missing(self) -> None:
         """Test refresh fails without token."""
         response = self.client.post(self.refresh_url, {}, format='json')

@@ -2,6 +2,7 @@ import hashlib
 import logging
 import smtplib
 import time
+from datetime import timedelta
 from typing import cast
 
 from django.contrib.auth import authenticate, get_user_model
@@ -11,6 +12,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, QueryDict
 from rest_framework import status
 from rest_framework.request import Request
@@ -165,6 +167,27 @@ def _get_user_from_uid(uidb64: str) -> UserModel | None:
     except (TypeError, ValueError, OverflowError, ValidationError, User.DoesNotExist):
         return None
 
+# How stale `last_login` may get before a token refresh writes it again. A
+# player's app refreshes its access token every hour it is open; one write per
+# player per hour is plenty to count who is active, and spares a write on every
+# refresh.
+LAST_LOGIN_RESOLUTION = timedelta(hours=1)
+
+
+def _touch_last_login(user_id: object) -> None:
+    """
+    Record that this player is using the app.
+
+    The app signs in once and then lives on refresh tokens for up to 90 days,
+    so the login form alone left `last_login` empty for nearly everyone and the
+    admin could not tell an active player from a lapsed one.
+    """
+    now = timezone.now()
+    User.objects.filter(pk=user_id).filter(
+        Q(last_login__isnull=True) | Q(last_login__lt=now - LAST_LOGIN_RESOLUTION),
+    ).update(last_login=now)
+
+
 class RegisterView(APIView):
     """
     Register a new user account.
@@ -194,6 +217,7 @@ class RegisterView(APIView):
                 # the surrounding transaction stays usable.
                 with transaction.atomic():
                     user = serializer.save()
+                _touch_last_login(user.pk)
             except IntegrityError:
                 # The serializer's uniqueness check and this INSERT are not
                 # atomic, so concurrent submits of the same email both pass
@@ -251,6 +275,7 @@ class LoginView(APIView):
 
         if user is not None:
             refresh = RefreshToken.for_user(user)
+            _touch_last_login(user.pk)
 
             return Response({
                 'user': UserSerializer(user).data,
@@ -452,6 +477,7 @@ class RefreshTokenView(APIView):
 
         try:
             refresh = RefreshToken(refresh_token)
+            _touch_last_login(refresh.get('user_id'))
 
             data = {
                 'access': str(refresh.access_token),
@@ -751,8 +777,6 @@ class DataExportView(APIView):
                 'games_played': user.games_played,
                 'games_won': user.games_won,
                 'total_points': user.total_points,
-                'current_streak': user.current_streak,
-                'best_streak': user.best_streak,
                 'perfect_games': user.perfect_games,
                 'created_at': user.created_at.isoformat(),
             },
