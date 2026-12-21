@@ -465,11 +465,12 @@ class RefreshTokenView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request: Request) -> Response:
-        # A JSON array body makes request.data a list, and .get() then raises
-        # AttributeError (a 500) instead of answering 400. Reported, not fixed.
-        refresh_token = request.data.get('refresh')  # type: ignore[union-attr]
+        # A JSON array or scalar body makes request.data something other than
+        # a dict: treat it, and a non-string token, as a missing token (400).
+        data = request.data if isinstance(request.data, dict) else {}
+        refresh_token = data.get('refresh')
 
-        if not refresh_token:
+        if not isinstance(refresh_token, str) or not refresh_token:
             return error_response(
                 code=ErrorCode.REFRESH_TOKEN_REQUIRED,
                 message='Refresh token is required',

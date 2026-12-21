@@ -339,6 +339,12 @@ class RefreshTokenViewTests(APITestCase):
         response = self.client.post(self.refresh_url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_refresh_with_a_malformed_body_is_a_bad_request(self) -> None:
+        for body in ([str(self.refresh)], 'refresh', {'refresh': 123}, {'refresh': [str(self.refresh)]}):
+            with self.subTest(body=body):
+                response = self.client.post(self.refresh_url, body, format='json')
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_refresh_token_invalid(self) -> None:
         """Test refresh fails with invalid token."""
         data = {
