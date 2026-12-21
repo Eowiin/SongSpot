@@ -6,6 +6,7 @@
 	<string>development</string>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
+		<string>webcredentials:songspot.ethansaux.fr</string>
 		<string>webcredentials:songspot.eowinstudio.com</string>
 	</array>
 </dict>

@@ -2,7 +2,7 @@ name: songspot_mobile
 description: "SongSpot - Music guessing game with friends"
 publish_to: 'none'
 
-version: 2.3.3+52
+version: 2.3.5+54
 
 environment:
   sdk: ^3.9.2

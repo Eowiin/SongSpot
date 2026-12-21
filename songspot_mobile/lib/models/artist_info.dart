@@ -10,12 +10,22 @@ class ArtistInfo {
   final String? pictureUrl;
   final int? deezerId;
 
-  const ArtistInfo({required this.name, this.pictureUrl, this.deezerId});
+  /// The artist's best-known song, sent only when another result shares the
+  /// name (six acts are called "Mavi"), so the player can tell them apart.
+  final String? knownFor;
+
+  const ArtistInfo({
+    required this.name,
+    this.pictureUrl,
+    this.deezerId,
+    this.knownFor,
+  });
 
   factory ArtistInfo.fromJson(Map<String, dynamic> j) => ArtistInfo(
         name: j['name'] as String,
         pictureUrl: j['picture_url'] as String?,
         deezerId: j['deezer_id'] as int?,
+        knownFor: j['known_for'] as String?,
       );
 
   // Equality stays on the name so a favourite saved without an ID still

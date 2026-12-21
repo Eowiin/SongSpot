@@ -449,24 +449,30 @@ class ApiService {
     String? artist,
     int? artistDeezerId,
     List<String>? excludeIds,
+    List<String>? recentIds,
   }) async {
-    final params = <String, String>{'v': apiVersion};
-    // All-genre: the server draws the round across every category. Sent
-    // explicitly, because no filter at all still means the open catalogue.
-    if (mix) params['mix'] = '1';
-    if (playlist != null && playlist.isNotEmpty) params['playlist'] = playlist;
-    // The Deezer ID pins the exact artist the player picked. The name is sent
-    // too, as a fallback for favourites saved before the app recorded IDs.
-    if (artistDeezerId != null) params['artist_id'] = artistDeezerId.toString();
-    if (artist != null && artist.isNotEmpty) params['artist'] = artist;
-    if (excludeIds != null && excludeIds.isNotEmpty) {
-      final tail = excludeIds.length > _maxExcludeIds
-          ? excludeIds.sublist(excludeIds.length - _maxExcludeIds)
-          : excludeIds;
-      params['exclude'] = tail.join(',');
-    }
-    return await get(ApiConfig.nextSong, includeAuth: true, queryParameters: params);
+    // POST, so the lists of heard songs travel in the body: in the query
+    // string they could pass nginx's 8 KB request-line limit and landed in
+    // the access log. The API version stays in the URL like everywhere else.
+    final body = <String, dynamic>{
+      // All-genre: the server draws the round across every category. Sent
+      // explicitly, because no filter at all still means the open catalogue.
+      'mix': mix,
+      if (playlist != null && playlist.isNotEmpty) 'playlist': playlist,
+      // The Deezer ID pins the exact artist the player picked. The name is
+      // sent too, as a fallback for favourites saved before the app recorded IDs.
+      if (artistDeezerId != null) 'artist_id': artistDeezerId,
+      if (artist != null && artist.isNotEmpty) 'artist': artist,
+      if (excludeIds != null && excludeIds.isNotEmpty) 'exclude': _tail(excludeIds, _maxExcludeIds),
+      // Songs from the player's earlier games: avoided when possible, never
+      // a reason to end this one. See RecentSongs.
+      if (recentIds != null && recentIds.isNotEmpty) 'recent': recentIds,
+    };
+    return await post('${ApiConfig.nextSong}?v=$apiVersion', body: body, includeAuth: true);
   }
+
+  static List<String> _tail(List<String> ids, int max) =>
+      ids.length > max ? ids.sublist(ids.length - max) : ids;
 
   /// Ask the server whether a guess names the song being played.
   ///

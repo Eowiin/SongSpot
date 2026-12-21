@@ -20,9 +20,12 @@ from .models import (
     Playlist,
     DuelMatch, UserElo,
     CATEGORY_CHOICES,
+    DECADE_CATEGORIES,
 )
 from .serializers import (
     ArtistSerializer,
+    NextSongRequestSerializer,
+    known_for_homonyms,
     GuessSerializer,
     TrackAnswerSerializer,
     TrackRoundSerializer,
@@ -62,15 +65,23 @@ def _client_version(request: Request) -> int:
         return 1
 
 class PlaylistListView(APIView):
-    """Return all playlists that have at least one track."""
+    """
+    Return all playlists that have at least one track.
+
+    Genres first, by name, then the decades oldest first: by name alone,
+    "2010s" sorted ahead of "Afrobeats" and "80s" after "2020s". Apps list
+    categories in the order given here.
+    """
     permission_classes = [AllowAny]
 
     def get(self, request: Request) -> Response:
-        playlists = (
+        playlists = sorted(
             Playlist.objects
             .annotate(num_tracks=Count('playlist_tracks'))
-            .filter(num_tracks__gt=0)
-            .order_by('name')
+            .filter(num_tracks__gt=0),
+            key=lambda p: (
+                (1, p.category) if p.category in DECADE_CATEGORIES else (0, p.name.casefold())
+            ),
         )
         result = [
             {
@@ -120,6 +131,11 @@ class NextSongView(APIView):
       exclude    — comma-separated track UUIDs already heard this session
       v          — client API version (2 withholds the answer, see API_V2)
 
+    POST takes the same fields as a JSON body, with `exclude` as a list, plus:
+      recent     — track UUIDs heard in the player's earlier sessions; avoided
+                   while the pool has anything else (see `_pick_fresh`)
+    `v` stays in the query string.
+
     Naming an artist makes the pick *directed*, which switches off the quality
     floor entirely: the player asked for this act, so their 200-fan favourite
     is as valid as a chart topper. Categories and mixed play stay filtered,
@@ -129,18 +145,9 @@ class NextSongView(APIView):
     throttle_classes = [GameSearchThrottle]
 
     def get(self, request: Request) -> Response:
-        playlist_id = request.query_params.get('playlist', '').strip()
-        artist_name = request.query_params.get('artist', '').strip()
-        artist_id_raw = request.query_params.get('artist_id', '').strip()
-        exclude_raw = request.query_params.get('exclude', '')
-        exclude_ids = [e.strip() for e in exclude_raw.split(',') if e.strip()][-MAX_EXCLUDE:]
-
-        if request.query_params.get('mix') == '1' and not (
-            playlist_id or artist_name or artist_id_raw
-        ):
-            track, preview_url = _pick_mixed(exclude_ids)
-            return _round_response(request, track, preview_url, directed=False)
-
+        """The v1/v2 form: everything in the query string. Older apps only."""
+        params = request.query_params
+        artist_id_raw = params.get('artist_id', '').strip()
         artist_deezer_id = None
         if artist_id_raw:
             try:
@@ -150,7 +157,57 @@ class NextSongView(APIView):
                     {'detail': 'artist_id must be a Deezer artist ID.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-        elif artist_name:
+        exclude_raw = params.get('exclude', '')
+        return self._next_song(
+            request,
+            playlist_id=params.get('playlist', '').strip(),
+            artist_name=params.get('artist', '').strip(),
+            artist_deezer_id=artist_deezer_id,
+            mix=params.get('mix') == '1',
+            exclude_ids=[e.strip() for e in exclude_raw.split(',') if e.strip()][-MAX_EXCLUDE:],
+            recent_ids=[],
+        )
+
+    def post(self, request: Request) -> Response:
+        """
+        The same request with its lists in a JSON body.
+
+        What the app has heard travels as track IDs, and the query string
+        carried them until it could not: nginx refuses a request line over
+        8 KB, which a long game alone could reach, and every ID landed in the
+        access log. A body has neither problem. The API version stays in the
+        URL (`?v=2`), as it does for every other endpoint.
+        """
+        serializer = NextSongRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        playlist = data.get('playlist')
+        return self._next_song(
+            request,
+            playlist_id=str(playlist) if playlist else '',
+            artist_name=data['artist'].strip(),
+            artist_deezer_id=data.get('artist_id'),
+            mix=data['mix'],
+            exclude_ids=[str(i) for i in data['exclude']][-MAX_EXCLUDE:],
+            recent_ids=[str(i) for i in data['recent']][-MAX_RECENT:],
+        )
+
+    def _next_song(
+        self,
+        request: Request,
+        *,
+        playlist_id: str,
+        artist_name: str,
+        artist_deezer_id: int | None,
+        mix: bool,
+        exclude_ids: list[str],
+        recent_ids: list[str],
+    ) -> Response:
+        if mix and not (playlist_id or artist_name or artist_deezer_id is not None):
+            track, preview_url = _pick_mixed(exclude_ids, recent_ids)
+            return _round_response(request, track, preview_url, directed=False)
+
+        if artist_deezer_id is None and artist_name:
             # v1 clients only know the name. Resolving it to an entity here is
             # what lets an app that has not been updated yet still reach the
             # open catalogue.
@@ -190,9 +247,8 @@ class NextSongView(APIView):
             qs = Track.objects.all()
 
         qs = catalog.playable(qs, directed=directed)
-        qs = _exclude_played(qs, exclude_ids)
 
-        track, preview_url = _pick_with_audio(qs, containers)
+        track, preview_url = _pick_fresh(qs, exclude_ids, recent_ids, containers)
         return _round_response(
             request, track, preview_url, directed=directed, pool_size=pool_size,
         )
@@ -261,16 +317,47 @@ def _exclude_played(qs: QuerySet[Track], exclude_ids: list[str]) -> QuerySet[Tra
     return catalog.exclude_songs(qs.exclude(id__in=exclude_ids), played)
 
 
-def _pick_mixed(exclude_ids: list[str]) -> tuple[Track | None, str | None]:
-    """An all-genre round: `_pick_with_audio` over one weighted category at a time."""
+# How many songs from earlier sessions a round avoids. The client keeps a
+# rolling list of what the player heard; this caps what a request can carry.
+MAX_RECENT = 200
+
+
+def _pick_fresh(
+    qs: QuerySet[Track],
+    exclude_ids: list[str],
+    recent_ids: list[str],
+    containers: list[tuple[str, int]],
+) -> tuple[Track | None, str | None]:
+    """
+    `_pick_with_audio`, preferring songs the player has not heard lately.
+
+    Players reported hearing the same songs game after game: a session only
+    ever excluded its own rounds, so the next game drew from the whole pool
+    again, the songs just heard included. `recent_ids` are the songs of their
+    earlier sessions. They are a preference, not a rule: once a small pool —
+    an artist with sixty songs — has nothing else, they come back rather than
+    ending the game. The current session's own songs never repeat.
+    """
+    if recent_ids:
+        track, preview_url = _pick_with_audio(
+            _exclude_played(qs, exclude_ids + recent_ids), containers,
+        )
+        if track is not None:
+            return track, preview_url
+    return _pick_with_audio(_exclude_played(qs, exclude_ids), containers)
+
+
+def _pick_mixed(
+    exclude_ids: list[str], recent_ids: list[str] | None = None,
+) -> tuple[Track | None, str | None]:
+    """An all-genre round: `_pick_fresh` over one weighted category at a time."""
     for playlist_id in pools.mix_order()[:MIX_CATEGORY_ATTEMPTS]:
         playlist = Playlist.objects.filter(id=playlist_id).first()
         if playlist is None:
             continue
         qs = catalog.playable(pools.mix_tracks(playlist_id), directed=False)
-        qs = _exclude_played(qs, exclude_ids)
-        track, preview_url = _pick_with_audio(
-            qs, previews.playlist_containers(playlist),
+        track, preview_url = _pick_fresh(
+            qs, exclude_ids, recent_ids or [], previews.playlist_containers(playlist),
         )
         if track is not None:
             return track, preview_url
@@ -447,10 +534,15 @@ class ArtistListView(APIView):
             except ValueError:
                 return Response({'detail': 'Invalid offset'}, status=400)
             page = search('artists', q, offset=offset)
-            page['results'] = ArtistSerializer(page.pop('rows'), many=True).data
+            rows = page.pop('rows')
+            page['results'] = ArtistSerializer(
+                rows, many=True, context={'known_for': known_for_homonyms(rows)},
+            ).data
             return Response(page)
         artists = catalog.search_artists(q, limit=30)
-        return Response(ArtistSerializer(artists, many=True).data)
+        return Response(ArtistSerializer(
+            artists, many=True, context={'known_for': known_for_homonyms(artists)},
+        ).data)
 
 
 class ArtistTrendingView(APIView):
@@ -659,8 +751,16 @@ class SubmitScoreView(APIView):
             else:
                 score = GameScore.objects.create(user=cast('User', request.user), **score_fields)
 
-            if not is_partial:
-                best, _ = UserBest.objects.select_for_update().get_or_create(user=cast('User', request.user))
+            best, _ = UserBest.objects.select_for_update().get_or_create(user=cast('User', request.user))
+            if is_partial:
+                # A game left before the end is saved as partial and only the
+                # streak counts from it: the streak really happened, while the
+                # totals and the best score wait for the game to finish, or the
+                # same session would be counted once per save. Before this,
+                # 6 171 players had a best streak on their home screen lower
+                # than one they had actually played.
+                best.update_streak_from(score)
+            else:
                 best.update_from_score(score)
 
         return Response(GameScoreSerializer(score).data, status=status.HTTP_201_CREATED)

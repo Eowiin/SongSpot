@@ -1,5 +1,6 @@
 """Rebuildable Meilisearch projection. PostgreSQL is always authoritative."""
 import hashlib
+import logging
 import time
 import uuid
 from collections.abc import Iterable, Iterator
@@ -8,11 +9,13 @@ from typing import Any
 
 import requests
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import Error as DatabaseError, connection, transaction
 from django.db.models import Q
 from ..models import Artist, Track, SearchOutbox
 from .matching import normalize_query
 from .search_ranking import group_key
+
+logger = logging.getLogger(__name__)
 
 
 class IndexUnavailable(Exception):
@@ -110,8 +113,14 @@ def consumer_lock() -> Iterator[None]:
     try:
         yield
     finally:
-        with connection.cursor() as cursor:
-            cursor.execute('SELECT pg_advisory_unlock(73920146)')
+        # A session lock dies with its session. When PostgreSQL restarted
+        # under the worker (unattended upgrades do this), there is nothing to
+        # release, and raising here would hide the error that ended the loop.
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_advisory_unlock(73920146)')
+        except DatabaseError:
+            logger.warning('search_consumer_unlock_skipped connection_lost')
 
 
 def drain(index: Index, names: dict[str, str] | None = None, batches: int = 1) -> int:

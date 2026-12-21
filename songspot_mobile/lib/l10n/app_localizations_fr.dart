@@ -471,6 +471,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get categoryYourFavourites => 'Vos favoris';
 
   @override
+  String get categoryDecades => 'Décennies';
+
+  @override
   String get categoryTrending => 'Tendances';
 
   @override

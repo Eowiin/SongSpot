@@ -99,3 +99,27 @@ class ArtistSearchRankingTests(TestCase):
         _artist(1, 'NeS', 67_774)
 
         self.assertEqual(self._search('nes', limit=30)[0], 'NeS')
+
+
+class HomonymHintTests(TestCase):
+    """Artists sharing a name carry their best-known song so a player can tell them apart."""
+
+    def test_only_homonyms_get_their_best_known_song(self) -> None:
+        from game.models import Track
+        from game.serializers import ArtistSerializer, known_for_homonyms
+        singer = _artist(432085, 'Mavi', 6243)
+        rapper = _artist(10950790, 'Mavi', 2777)
+        other = _artist(3, 'Mavis Staples', 500)
+        Track.objects.create(title='Sen ve Yıldız', artist='Mavi', deezer_artist_id=432085, rank=900)
+        Track.objects.create(title='Minor Song', artist='Mavi', deezer_artist_id=432085, rank=10)
+        Track.objects.create(title='High John', artist='Mavi', deezer_artist_id=10950790, rank=800)
+        Track.objects.create(title='I\'ll Take You There', artist='Mavis Staples', deezer_artist_id=3, rank=700)
+
+        rows = [singer, rapper, other]
+        data = ArtistSerializer(rows, many=True, context={'known_for': known_for_homonyms(rows)}).data
+
+        self.assertEqual([d['known_for'] for d in data], ['Sen ve Yıldız', 'High John', None])
+
+    def test_serializer_without_context_has_no_hint(self) -> None:
+        from game.serializers import ArtistSerializer
+        self.assertIsNone(ArtistSerializer(_artist(1, 'Solo', 1)).data['known_for'])

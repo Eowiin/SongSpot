@@ -1,5 +1,8 @@
 import hashlib
 import logging
+import smtplib
+import time
+from datetime import timedelta
 from typing import cast
 
 from django.contrib.auth import authenticate, get_user_model
@@ -9,6 +12,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import HttpRequest, HttpResponse, QueryDict
 from rest_framework import status
 from rest_framework.request import Request
@@ -18,13 +22,14 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.shortcuts import render
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.state import token_backend
+from rest_framework_simplejwt.exceptions import TokenBackendError, TokenError
 from django.urls import reverse
 from django.utils import timezone, translation
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views import View
-from django.core.mail import EmailMessage, send_mail
+from django.core.mail import EmailMessage
 import json
 from urllib.parse import urlencode
 from .models import BugReport, User as UserModel, UserDevicePushToken
@@ -163,6 +168,27 @@ def _get_user_from_uid(uidb64: str) -> UserModel | None:
     except (TypeError, ValueError, OverflowError, ValidationError, User.DoesNotExist):
         return None
 
+# How stale `last_login` may get before a token refresh writes it again. A
+# player's app refreshes its access token every hour it is open; one write per
+# player per hour is plenty to count who is active, and spares a write on every
+# refresh.
+LAST_LOGIN_RESOLUTION = timedelta(hours=1)
+
+
+def _touch_last_login(user_id: object) -> None:
+    """
+    Record that this player is using the app.
+
+    The app signs in once and then lives on refresh tokens for up to 90 days,
+    so the login form alone left `last_login` empty for nearly everyone and the
+    admin could not tell an active player from a lapsed one.
+    """
+    now = timezone.now()
+    User.objects.filter(pk=user_id).filter(
+        Q(last_login__isnull=True) | Q(last_login__lt=now - LAST_LOGIN_RESOLUTION),
+    ).update(last_login=now)
+
+
 class RegisterView(APIView):
     """
     Register a new user account.
@@ -192,6 +218,7 @@ class RegisterView(APIView):
                 # the surrounding transaction stays usable.
                 with transaction.atomic():
                     user = serializer.save()
+                _touch_last_login(user.pk)
             except IntegrityError:
                 # The serializer's uniqueness check and this INSERT are not
                 # atomic, so concurrent submits of the same email both pass
@@ -249,6 +276,7 @@ class LoginView(APIView):
 
         if user is not None:
             refresh = RefreshToken.for_user(user)
+            _touch_last_login(user.pk)
 
             return Response({
                 'user': UserSerializer(user).data,
@@ -305,12 +333,12 @@ class PasswordResetRequestView(APIView):
                 uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
                 token = default_token_generator.make_token(user)
                 reset_url = _build_password_reset_url(request, uidb64, token, lang)
-                send_mail(
+                _send_with_retry(EmailMessage(
                     subject=copy['email_subject'],
-                    message=copy['email_body'].format(reset_url=reset_url),
+                    body=copy['email_body'].format(reset_url=reset_url),
                     from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[user.email],
-                )
+                    to=[user.email],
+                ))
         except Exception:
             logger.exception('Unable to send password reset email.')
             return error_response(
@@ -328,6 +356,28 @@ class PasswordResetRequestView(APIView):
         )
 
 
+# Failures worth one more try: the relay (Brevo) now and then drops a
+# connection it has just accepted, and the next attempt goes through. A refused
+# login or a rejected address would fail the same way again, so those are not
+# retried.
+_TRANSIENT_SMTP_ERRORS = (
+    smtplib.SMTPServerDisconnected,
+    smtplib.SMTPConnectError,
+    ConnectionError,
+    TimeoutError,
+)
+
+
+def _send_with_retry(message: EmailMessage) -> None:
+    """Send one email, trying a second time if the connection dropped."""
+    try:
+        message.send()
+    except _TRANSIENT_SMTP_ERRORS:
+        logger.warning('smtp_transient_failure retrying=1')
+        time.sleep(1)
+        message.send()
+
+
 def _email_bug_report(report: BugReport, request: Request) -> None:
     """Send one bug report to BUG_REPORT_EMAIL, with what is needed to reproduce it."""
     user = report.user
@@ -343,14 +393,14 @@ def _email_bug_report(report: BugReport, request: Request) -> None:
         f'Sent: {report.created_at:%Y-%m-%d %H:%M} UTC',
         f'Report #{report.pk}',
     ])
-    EmailMessage(
+    _send_with_retry(EmailMessage(
         subject=f'[SongSpot] Bug report #{report.pk} from {user.username if user else "a guest"}',
         body=body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=[settings.BUG_REPORT_EMAIL],
         # Replying goes straight to the player, when they have an account.
         reply_to=[user.email] if user else None,
-    ).send()
+    ))
 
 
 class BugReportView(APIView):
@@ -415,11 +465,12 @@ class RefreshTokenView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request: Request) -> Response:
-        # A JSON array body makes request.data a list, and .get() then raises
-        # AttributeError (a 500) instead of answering 400. Reported, not fixed.
-        refresh_token = request.data.get('refresh')  # type: ignore[union-attr]
+        # A JSON array or scalar body makes request.data something other than
+        # a dict: treat it, and a non-string token, as a missing token (400).
+        data = request.data if isinstance(request.data, dict) else {}
+        refresh_token = data.get('refresh')
 
-        if not refresh_token:
+        if not isinstance(refresh_token, str) or not refresh_token:
             return error_response(
                 code=ErrorCode.REFRESH_TOKEN_REQUIRED,
                 message='Refresh token is required',
@@ -427,21 +478,75 @@ class RefreshTokenView(APIView):
             )
 
         try:
-            refresh = RefreshToken(refresh_token)
-
-            data = {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-            }
-
-            return Response(data, status=status.HTTP_200_OK)
-
+            new_refresh = _rotate_refresh_token(refresh_token)
         except TokenError:
             return error_response(
                 code=ErrorCode.INVALID_OR_EXPIRED_REFRESH_TOKEN,
                 message='Invalid or expired refresh token',
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
+        _touch_last_login(new_refresh['user_id'])
+        return Response(
+            {'access': str(new_refresh.access_token), 'refresh': str(new_refresh)},
+            status=status.HTTP_200_OK,
+        )
+
+
+# How long a refresh token that has just been replaced is still honoured.
+# The app shares one refresh between concurrent requests only since September
+# 2026, and a response lost on a bad network leaves the phone holding the
+# token the server has already replaced. Either would log the player out on
+# the spot; within this window they get a fresh pair instead. A token stolen
+# and replayed later than this is refused.
+REFRESH_REUSE_GRACE = timedelta(minutes=2)
+
+
+def _rotate_refresh_token(raw: str) -> RefreshToken:
+    """
+    Swap a refresh token for a new one, blacklisting the old.
+
+    ROTATE_REFRESH_TOKENS and BLACKLIST_AFTER_ROTATION were set, but this view
+    used to hand the same token back, so a refresh token stayed usable for its
+    whole 90 days however often it was used, and a stolen one could not be
+    told apart from the player's. Raises TokenError when the token is invalid,
+    expired, blacklisted outside the grace window, or names no active player.
+    """
+    try:
+        old = RefreshToken(raw)
+    except TokenError:
+        old = _recently_rotated(raw)
+    user = get_user_model().objects.filter(id=old['user_id'], is_active=True).first()
+    if user is None:
+        raise TokenError('No active user for this token')
+    old.blacklist()
+    # Only a token replaced here gets the grace window: one blacklisted by
+    # logout must stop working at once.
+    cache.add(_rotated_key(old['jti']), True, REFRESH_REUSE_GRACE.total_seconds())
+    return RefreshToken.for_user(user)
+
+
+def _rotated_key(jti: str) -> str:
+    return f'auth:rotated:{jti}'
+
+
+def _recently_rotated(raw: str) -> RefreshToken:
+    """
+    The token itself, if it is valid and was replaced by a refresh within the
+    grace window.
+
+    Re-raises TokenError otherwise. Signature, expiry and type are all checked
+    by the full verification; only the blacklist check is skipped, and replaced
+    by the window.
+    """
+    token = RefreshToken(raw, verify=False)
+    token.verify_token_type()
+    try:
+        token_backend.decode(raw, verify=True)  # signature and expiry
+    except TokenBackendError as exc:
+        raise TokenError(str(exc)) from exc
+    if not cache.get(_rotated_key(token['jti'])):
+        raise TokenError('Token is blacklisted')
+    return token
 
 
 class LogoutView(APIView):
@@ -724,12 +829,6 @@ class DataExportView(APIView):
                 'id': str(user.id),
                 'username': user.username,
                 'email': user.email,
-                'games_played': user.games_played,
-                'games_won': user.games_won,
-                'total_points': user.total_points,
-                'current_streak': user.current_streak,
-                'best_streak': user.best_streak,
-                'perfect_games': user.perfect_games,
                 'created_at': user.created_at.isoformat(),
             },
             'game_scores': [

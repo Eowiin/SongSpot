@@ -327,7 +327,7 @@ will simply starve each other.
 
 ## 12. Catalogue Timers
 
-Three `systemd` timers keep the pools current. The unit files live in the repo
+Three `systemd` timers keep the pools current, and two more look after the database. The unit files live in the repo
 at `scripts/systemd/`.
 
 ```bash
@@ -336,7 +336,8 @@ sudo cp scripts/systemd/songspot-*.service scripts/systemd/songspot-*.timer /etc
 sudo systemctl daemon-reload
 sudo systemctl enable --now songspot-refresh-catalog.timer \
                             songspot-rebuild-catalog.timer \
-                            songspot-crawl-artists.timer
+                            songspot-crawl-artists.timer \
+                            songspot-flush-tokens.timer
 systemctl list-timers 'songspot-*'
 ```
 
@@ -345,6 +346,7 @@ systemctl list-timers 'songspot-*'
 | `songspot-refresh-catalog` | daily 04:30 | `refresh_catalog --stale-only` — adds new releases |
 | `songspot-crawl-artists` | daily 05:30 | walks Deezer's artist graph for the long tail |
 | `songspot-rebuild-catalog` | Sunday 03:30 | `refresh_catalog --replace` — the only thing that evicts |
+| `songspot-flush-tokens` | daily 01:45 | `flushexpiredtokens` — drops expired refresh tokens |
 | `songspot-backup-db` | daily 02:30 | `pg_dump` of the database — see section 14 |
 
 The weekly rebuild is not optional. A run without `--replace` has no eviction at

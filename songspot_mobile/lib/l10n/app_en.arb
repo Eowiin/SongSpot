@@ -468,6 +468,10 @@
   "categoryNoArtistsFound": "No artists found",
   "categorySearchArtistAbove": "Search for an artist above",
   "categoryYourFavourites": "Your favourites",
+  "categoryDecades": "Decades",
+  "@categoryDecades": {
+    "description": "Heading above the categories that cut the catalogue by era (80s, 90s, 2000s…) in the style picker."
+  },
   "categoryTrending": "Trending",
   "homeGuest": "Guest",
   "homePlay": "Play",

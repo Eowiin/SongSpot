@@ -1,5 +1,4 @@
 import uuid
-from datetime import date
 from typing import Any
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
@@ -47,15 +46,6 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
 
-    # Statistics
-    games_played = models.PositiveIntegerField(default=0)
-    games_won = models.PositiveIntegerField(default=0, help_text="Games where user guessed correctly")
-    total_points = models.PositiveIntegerField(default=0)
-    current_streak = models.PositiveIntegerField(default=0, help_text="Consecutive days with correct guesses")
-    best_streak = models.PositiveIntegerField(default=0, help_text="Longest streak ever achieved")
-    last_played_date = models.DateField(null=True, blank=True, help_text="Last date user completed a game")
-    perfect_games = models.PositiveIntegerField(default=0, help_text="Games won on first snippet (6 points)")
-
     created_at = models.DateTimeField(default=timezone.now)
 
     objects = CustomUserManager()
@@ -83,46 +73,6 @@ class User(AbstractBaseUser, PermissionsMixin):
     def save(self, *args: Any, **kwargs: Any) -> None:
         self.email = self.normalize_email_value(self.email)
         super().save(*args, **kwargs)
-
-    @property
-    def win_rate(self) -> float:
-        """Calculate win percentage."""
-        if self.games_played == 0:
-            return 0.0
-        return round((self.games_won / self.games_played) * 100, 1)
-
-    @property
-    def average_points(self) -> float:
-        """Calculate average points per game."""
-        if self.games_played == 0:
-            return 0.0
-        return round(self.total_points / self.games_played, 1)
-
-    def update_streak(self, won_today: bool, played_date: date) -> None:
-        """Update streak based on game result."""
-        if self.last_played_date:
-            days_since_last = (played_date - self.last_played_date).days
-
-            if days_since_last == 1:
-                # Consecutive day
-                if won_today:
-                    self.current_streak += 1
-                else:
-                    self.current_streak = 0
-            elif days_since_last > 1:
-                # Streak broken (missed days)
-                self.current_streak = 1 if won_today else 0
-            # days_since_last == 0 means same day, don't update streak
-        else:
-            # First game ever
-            self.current_streak = 1 if won_today else 0
-
-        # Update best streak if current is higher
-        if self.current_streak > self.best_streak:
-            self.best_streak = self.current_streak
-
-        self.last_played_date = played_date
-        self.save(update_fields=['current_streak', 'best_streak', 'last_played_date'])
 
 
 class UserDevicePushToken(models.Model):
