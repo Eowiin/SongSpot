@@ -70,15 +70,46 @@ _VARIANT_PAREN_RE = re.compile(
     re.IGNORECASE,
 )
 
-# "Song Title - Live", "Song Title – 2011 Remaster"
-_VARIANT_SUFFIX_RE = re.compile(
-    r'\s+[-–—]\s+(?:\d{4}\s+)?(?:' + _VARIANT_WORDS + r')\b.*$',
+# Release names that say which recording, not whether it makes a good round:
+# a live album is often *the* hit version in sertanejo or gospel, so these do
+# not make a track a variant. They only name the same song in a dash suffix.
+_RELEASE_WORDS = (
+    r'ao\s+vivo|en\s+vivo|en\s+directo|unplugged|stripped|(?:a\s+)?colors\s+show'
+)
+
+
+def _dash_suffix(words: str) -> 're.Pattern[str]':
+    # "Song Title - Live", "Song Title – 2011 Remaster" — and, as with
+    # brackets, the keyword can trail a name: "Catch & Release - Deepend
+    # Remix", "Faint - Unshatter Film Soundtrack (Live in São Paulo)". A few
+    # words may sit between the dash and the keyword, but never another dash,
+    # and a bracket only if the keyword opens it: in "Undertale - Megalovania
+    # (Epic Version)" the suffix names the song, not the release.
+    return re.compile(
+        r'\s+[-–—]\s+[^-–—\(\[]{0,40}?[\(\[]?\b(?:\d{4}\s+)?(?:' + words + r')\b.*$',
+        re.IGNORECASE,
+    )
+
+
+_VARIANT_SUFFIX_RE = _dash_suffix(_VARIANT_WORDS)
+_RELEASE_SUFFIX_RE = _dash_suffix(_VARIANT_WORDS + '|' + _RELEASE_WORDS)
+
+# Featured guests, parenthesised or not: "(feat. X)", "ft. X", "avec X".
+# Artist credits only: see _TITLE_FEAT_RE for titles.
+_FEAT_RE = re.compile(
+    r'\s*[\(\[]?\s*\b(?:feat|feats|ft|featuring|avec|with|w/)\b\.?\s+[^\)\]]*[\)\]]?',
     re.IGNORECASE,
 )
 
-# Featured guests, parenthesised or not: "(feat. X)", "ft. X", "avec X".
-_FEAT_RE = re.compile(
-    r'\s*[\(\[]?\s*\b(?:feat|feats|ft|featuring|avec|with|w/)\b\.?\s+[^\)\]]*[\)\]]?',
+# Featured guests in a *title*. "with" and "avec" are ordinary words in song
+# titles, so they only name a guest inside brackets — "(with Dua Lipa)". Read
+# bare, they cut "Stay With Me" down to "stay" and "Dancing With A Stranger" to
+# "dancing", and emptied "With Or Without You (Remastered 2007)" so it no
+# longer matched the album cut: a player naming the right song was marked
+# wrong. "feat." and "ft." are never part of a title, bracketed or not.
+_TITLE_FEAT_RE = re.compile(
+    r'\s*[\(\[]\s*(?:feat|feats|ft|featuring|avec|with|w/)\b\.?\s+[^\)\]]*[\)\]]?'
+    r'|\s+\b(?:feat|feats|ft|featuring)\b\.?\s+[^\)\]]*[\)\]]?',
     re.IGNORECASE,
 )
 
@@ -125,8 +156,8 @@ def normalize_title(title: Optional[str]) -> str:
     if not title:
         return ''
 
-    working = _VARIANT_SUFFIX_RE.sub('', title)
-    working = _FEAT_RE.sub(' ', working)
+    working = _RELEASE_SUFFIX_RE.sub('', title)
+    working = _TITLE_FEAT_RE.sub(' ', working)
     working = _BRACKETS_RE.sub(' ', working)
 
     collapsed = _collapse(working)
