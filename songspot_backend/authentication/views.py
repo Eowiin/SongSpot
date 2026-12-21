@@ -1,5 +1,7 @@
 import hashlib
 import logging
+import smtplib
+import time
 from typing import cast
 
 from django.contrib.auth import authenticate, get_user_model
@@ -24,7 +26,7 @@ from django.utils import timezone, translation
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views import View
-from django.core.mail import EmailMessage, send_mail
+from django.core.mail import EmailMessage
 import json
 from urllib.parse import urlencode
 from .models import BugReport, User as UserModel, UserDevicePushToken
@@ -305,12 +307,12 @@ class PasswordResetRequestView(APIView):
                 uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
                 token = default_token_generator.make_token(user)
                 reset_url = _build_password_reset_url(request, uidb64, token, lang)
-                send_mail(
+                _send_with_retry(EmailMessage(
                     subject=copy['email_subject'],
-                    message=copy['email_body'].format(reset_url=reset_url),
+                    body=copy['email_body'].format(reset_url=reset_url),
                     from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[user.email],
-                )
+                    to=[user.email],
+                ))
         except Exception:
             logger.exception('Unable to send password reset email.')
             return error_response(
@@ -328,6 +330,28 @@ class PasswordResetRequestView(APIView):
         )
 
 
+# Failures worth one more try: the relay (Brevo) now and then drops a
+# connection it has just accepted, and the next attempt goes through. A refused
+# login or a rejected address would fail the same way again, so those are not
+# retried.
+_TRANSIENT_SMTP_ERRORS = (
+    smtplib.SMTPServerDisconnected,
+    smtplib.SMTPConnectError,
+    ConnectionError,
+    TimeoutError,
+)
+
+
+def _send_with_retry(message: EmailMessage) -> None:
+    """Send one email, trying a second time if the connection dropped."""
+    try:
+        message.send()
+    except _TRANSIENT_SMTP_ERRORS:
+        logger.warning('smtp_transient_failure retrying=1')
+        time.sleep(1)
+        message.send()
+
+
 def _email_bug_report(report: BugReport, request: Request) -> None:
     """Send one bug report to BUG_REPORT_EMAIL, with what is needed to reproduce it."""
     user = report.user
@@ -343,14 +367,14 @@ def _email_bug_report(report: BugReport, request: Request) -> None:
         f'Sent: {report.created_at:%Y-%m-%d %H:%M} UTC',
         f'Report #{report.pk}',
     ])
-    EmailMessage(
+    _send_with_retry(EmailMessage(
         subject=f'[SongSpot] Bug report #{report.pk} from {user.username if user else "a guest"}',
         body=body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=[settings.BUG_REPORT_EMAIL],
         # Replying goes straight to the player, when they have an account.
         reply_to=[user.email] if user else None,
-    ).send()
+    ))
 
 
 class BugReportView(APIView):

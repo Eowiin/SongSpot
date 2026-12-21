@@ -303,6 +303,26 @@ class PasswordResetFlowTests(APITestCase):
         self.assertIn('/reset-password/', mail.outbox[0].body)
         self.assertIn('lang=fr', mail.outbox[0].body)
 
+    def test_password_reset_request_retries_a_dropped_smtp_connection(self) -> None:
+        import smtplib
+        from django.core.mail import EmailMessage
+        real_send = EmailMessage.send
+        calls = []
+
+        def flaky_send(message: EmailMessage, *args: Any, **kwargs: Any) -> int:
+            calls.append(1)
+            if len(calls) == 1:
+                raise smtplib.SMTPServerDisconnected('Connection unexpectedly closed')
+            return real_send(message, *args, **kwargs)
+
+        with patch('authentication.views.time.sleep'), \
+                patch('authentication.views.EmailMessage.send', autospec=True, side_effect=flaky_send):
+            response = self.client.post(self.request_url, {'email': 'reset@example.com'}, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(mail.outbox), 1)
+
     def test_password_reset_request_is_silent_for_unknown_email(self) -> None:
         response = self.client.post(
             self.request_url,
