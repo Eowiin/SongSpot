@@ -214,7 +214,7 @@ class AppTheme {
   /// Corner radii. Near-square, like the site: 4px on controls, 6px on the
   /// large surfaces that would look brittle at 4. Rounded-pill shapes are gone
   /// on purpose — they were the main thing that made the app look unrelated to
-  /// songspot.eowinstudio.com.
+  /// songspot.ethansaux.fr.
   static const double borderRadius = 4.0;
   static const double cardBorderRadius = 6.0;
 

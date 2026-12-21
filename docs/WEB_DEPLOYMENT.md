@@ -89,7 +89,7 @@ other, or the two drift.
 The web build bundles `songspot_mobile/.env` as an asset, same as mobile:
 
 ```
-API_BASE_URL=https://songspot.eowinstudio.com/api
+API_BASE_URL=https://songspot.ethansaux.fr/api
 ```
 
 `ApiConfig.wsBaseUrl` derives the WebSocket origin from this
@@ -108,7 +108,7 @@ before building for the App Store or Play Store.
 ## 2. Build and publish
 
 SongSpot serves the web client from **`/play/` on the same origin as the API**
-(`https://songspot.eowinstudio.com/play/`). Same origin is the whole point: the
+(`https://songspot.ethansaux.fr/play/`). Same origin is the whole point: the
 browser sends no cross-origin request, so CORS and the WebSocket origin
 allowlist have nothing to allow, and there is no extra DNS record or
 certificate to keep alive.
@@ -129,11 +129,11 @@ repository *variable*, with a default, because none of it is secret:
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `WEB_API_BASE_URL` | `https://songspot.eowinstudio.com/api` | the API the bundle talks to |
-| `WEB_SERVER_URL` | `https://songspot.eowinstudio.com` | origin behind the legal links in Settings |
+| `WEB_API_BASE_URL` | `https://songspot.ethansaux.fr/api` | the API the bundle talks to |
+| `WEB_SERVER_URL` | `https://songspot.ethansaux.fr` | origin behind the legal links in Settings |
 | `WEB_BASE_HREF` | `/play/` | path nginx serves the bundle from |
 | `VPS_WEB_ROOT` | `/var/www/songspot-web/play` | directory rsync writes to |
-| `WEB_PUBLIC_URL` | `https://songspot.eowinstudio.com/play/` | URL the final check fetches |
+| `WEB_PUBLIC_URL` | `https://songspot.ethansaux.fr/play/` | URL the final check fetches |
 
 The deploy user must own `VPS_WEB_ROOT` — the workflow runs no `sudo`. The last
 step fetches the deployed page and fails the run unless the served `index.html`
