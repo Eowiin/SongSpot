@@ -47,6 +47,47 @@ class NormalizeTitleTests(SimpleTestCase):
             'get lucky',
         )
 
+    def test_with_and_avec_are_title_words_unless_bracketed(self) -> None:
+        # Bare, they used to be read as a featured guest: the remaster no
+        # longer matched the album cut, and these titles lost their tail.
+        self.assertEqual(
+            normalize_title('With Or Without You (Remastered 2007)'),
+            normalize_title('With Or Without You'),
+        )
+        self.assertEqual(normalize_title('Stay With Me'), 'stay with me')
+        self.assertEqual(normalize_title('Dancing With A Stranger'), 'dancing with a stranger')
+        self.assertEqual(normalize_title('Avec classe (feat. Aya Nakamura)'), 'avec classe')
+        self.assertEqual(normalize_title('Señorita (with Camila Cabello)'), 'senorita')
+
+    def test_dash_suffixes_naming_a_release(self) -> None:
+        # Seen on prod as separate songs of the same artist.
+        for release, song in [
+            ('LOVE YOU - A COLORS SHOW', 'LOVE YOU'),
+            ('Bad Liar – Stripped', 'Bad Liar'),
+            ('Sublime - Ao Vivo', 'Sublime (Ao Vivo)'),
+            ('Catch & Release - Deepend Remix', 'Catch & Release'),
+            ('Faint - Unshatter Film Soundtrack (Live in São Paulo)', 'Faint'),
+            ('pyro - super slowed', 'pyro'),
+        ]:
+            with self.subTest(release=release):
+                self.assertEqual(normalize_title(release), normalize_title(song))
+
+    def test_a_dash_naming_another_piece_is_kept(self) -> None:
+        self.assertNotEqual(
+            normalize_title('Interlude - Jour d’octobre'), normalize_title('Interlude'),
+        )
+        # The suffix names the song here; only the bracket names the release.
+        self.assertEqual(
+            normalize_title('Undertale - Megalovania (Epic Version)'), 'undertale megalovania',
+        )
+
+    def test_live_album_names_do_not_make_a_variant(self) -> None:
+        # The live album is often the hit recording; it must stay playable.
+        from game.services.matching import is_variant_title
+        self.assertFalse(is_variant_title('Sublime - Ao Vivo'))
+        self.assertFalse(is_variant_title('Bad Liar – Stripped'))
+        self.assertTrue(is_variant_title('Catch & Release - Deepend Remix'))
+
     def test_accents_and_punctuation_do_not_matter(self) -> None:
         self.assertEqual(normalize_title('Déjà Vu'), normalize_title('Deja Vu'))
         self.assertEqual(normalize_title("Ain't It Fun"), 'ain t it fun')

@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING, Any
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+from datetime import timedelta
+
 from django.db import transaction
+from django.utils import timezone
 
 from .models import DuelMatch, DuelRound, MatchmakingQueue, Playlist, Track, UserElo
 from .services import catalog, pools, previews
@@ -23,6 +26,18 @@ logger = logging.getLogger(__name__)
 ROUND_TIME_LIMIT = 60        # seconds per round
 NEXT_ROUND_DELAY = 3         # seconds between round_result and next round_start
 TOTAL_ROUNDS = 5
+
+# How long a fresh match waits for the second player's game socket. The client
+# connects within a second or two of `match_found`; one that has not after this
+# long closed the app in between, or was a ghost left in the queue. Without a
+# deadline the player who did show up waited forever ("it loads forever" in the
+# bug reports) and the match sat in `waiting` for good: 801 of them on prod.
+OPPONENT_JOIN_TIMEOUT = 20   # seconds
+
+# A queue entry is live while its socket's match loop keeps touching it, every
+# few seconds. Older ones belong to sockets that died without a disconnect —
+# a server restart drops every socket at once — and must not be matched.
+QUEUE_ENTRY_STALE_AFTER = 15  # seconds
 SNIPPET_POINTS = {1: 100, 2: 80, 3: 60, 4: 40, 5: 20}
 
 # In-process state — works for single-worker ASGI (standard Daphne/Uvicorn setup)
@@ -35,6 +50,7 @@ _round_begun: dict[str, bool] = {}      # match_id → True once round_begin has
 _match_locks: dict[str, asyncio.Lock] = {}  # match_id → lock for round-start / resolve coordination
 _round_started_at: dict[str, float] = {}    # match_id → unix time when current round timer started
 _forfeit_tasks: dict[str, asyncio.Task[None]] = {}  # "{match_id}_{player_num}" → pending forfeit task
+_no_show_tasks: dict[str, asyncio.Task[None]] = {}  # match_id → pending opponent-join deadline
 
 
 def _parse_qs(scope: dict[str, Any]) -> dict[str, str]:
@@ -204,6 +220,9 @@ class MatchmakingConsumer(AsyncWebsocketConsumer):
         try:
             with transaction.atomic():
                 my_entry = MatchmakingQueue.objects.select_for_update(nowait=True).get(user=self.user)
+                now = timezone.now()
+                my_entry.last_seen_at = now
+                my_entry.save(update_fields=['last_seen_at'])
 
                 opp = (
                     MatchmakingQueue.objects
@@ -211,6 +230,7 @@ class MatchmakingConsumer(AsyncWebsocketConsumer):
                     .filter(
                         elo_at_join__gte=self.current_elo - elo_range,
                         elo_at_join__lte=self.current_elo + elo_range,
+                        last_seen_at__gte=now - timedelta(seconds=QUEUE_ENTRY_STALE_AFTER),
                     )
                     .exclude(user=self.user)
                     .order_by('joined_at')
@@ -325,10 +345,38 @@ class DuelConsumer(AsyncWebsocketConsumer):
                 'player_num': self.player_num,
             })
         else:
+            if (not {1, 2}.issubset(_connected[self.match_id])
+                    and self.match_id not in _no_show_tasks):
+                _no_show_tasks[self.match_id] = asyncio.create_task(
+                    self._cancel_if_opponent_never_joins(),
+                )
             await self.channel_layer.group_send(self.group_name, {
                 'type': 'player_ready',
                 'player_num': self.player_num,
             })
+
+    async def _cancel_if_opponent_never_joins(self) -> None:
+        """Call the match off when the second player has not joined in time."""
+        try:
+            await asyncio.sleep(OPPONENT_JOIN_TIMEOUT)
+        except asyncio.CancelledError:
+            return
+        _no_show_tasks.pop(self.match_id, None)
+        if {1, 2}.issubset(_connected.get(self.match_id, set())):
+            return
+        if not await self._db_cancel_unstarted():
+            return  # Started or ended meanwhile: nothing to call off.
+        logger.info('[duel] match=%s cancelled: opponent never joined', self.match_id)
+        await self.channel_layer.group_send(self.group_name, {
+            'type': 'match_cancelled_event',
+        })
+
+    async def match_cancelled_event(self, event: dict[str, Any]) -> None:
+        # Current apps go back to the queue on this message. Older ones do not
+        # know it; closing the socket makes them reconnect, find the match
+        # over, and get a match_end instead of loading forever.
+        await self.send(json.dumps({'type': 'match_cancelled', 'reason': 'opponent_no_show'}))
+        await self.close(code=4004)
 
     async def disconnect(self, code: int) -> None:
         if self.match_id is None:
@@ -389,6 +437,9 @@ class DuelConsumer(AsyncWebsocketConsumer):
         """Both players connected → first consumer to acquire the lock fires round 1."""
         connected = _connected.get(self.match_id, set())
         if {1, 2}.issubset(connected):
+            no_show = _no_show_tasks.pop(self.match_id, None)
+            if no_show:
+                no_show.cancel()
             lock = _match_locks.setdefault(self.match_id, asyncio.Lock())
             async with lock:
                 match = await self._load_match_fresh()
@@ -909,6 +960,12 @@ class DuelConsumer(AsyncWebsocketConsumer):
         DuelMatch.objects.filter(id=self.match_id).update(
             status='completed', winner_id=winner_id,
         )
+
+    @database_sync_to_async
+    def _db_cancel_unstarted(self) -> bool:
+        return DuelMatch.objects.filter(
+            id=self.match_id, status='waiting', current_round=0,
+        ).update(status='abandoned') == 1
 
     @database_sync_to_async
     def _maybe_abandon(self) -> None:

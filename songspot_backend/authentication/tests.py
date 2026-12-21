@@ -263,10 +263,87 @@ class RefreshTokenViewTests(APITestCase):
         self.assertIn('access', response.data)
         self.assertIn('refresh', response.data)
 
+    def _refresh_with(self, token: str) -> Any:
+        return self.client.post(self.refresh_url, {'refresh': token}, format='json')
+
+    def test_refresh_rotates_and_blacklists_the_old_token(self) -> None:
+        response = self._refresh_with(str(self.refresh))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(response.data['refresh'], str(self.refresh))
+        self.assertTrue(BlacklistedToken.objects.filter(token__jti=self.refresh['jti']).exists())
+        # The new one works in turn.
+        self.assertEqual(self._refresh_with(response.data['refresh']).status_code, status.HTTP_200_OK)
+
+    def test_a_just_replaced_token_is_honoured_briefly(self) -> None:
+        # A lost response or an older app racing two refreshes: the phone
+        # presents the token the server has just replaced.
+        self._refresh_with(str(self.refresh))
+        response = self._refresh_with(str(self.refresh))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('refresh', response.data)
+
+    def test_a_replaced_token_is_refused_after_the_grace_window(self) -> None:
+        from datetime import timedelta
+        from django.utils import timezone
+        from authentication.views import REFRESH_REUSE_GRACE
+        self._refresh_with(str(self.refresh))
+        later = timezone.now() + REFRESH_REUSE_GRACE + timedelta(seconds=1)
+        with patch('django.core.cache.backends.locmem.time.time', return_value=later.timestamp()):
+            response = self._refresh_with(str(self.refresh))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_a_logged_out_token_gets_no_grace(self) -> None:
+        access = str(self.refresh.access_token)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        self.client.post('/api/auth/logout/', {'refresh': str(self.refresh)}, format='json')
+        self.client.credentials()
+        self.assertEqual(
+            self._refresh_with(str(self.refresh)).status_code, status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_a_tampered_token_is_refused_even_inside_the_window(self) -> None:
+        self._refresh_with(str(self.refresh))
+        head, payload, signature = str(self.refresh).split('.')
+        forged = f'{head}.{payload}.{signature[:-4]}AAAA'
+        self.assertEqual(self._refresh_with(forged).status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_a_deactivated_player_cannot_refresh(self) -> None:
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        response = self._refresh_with(str(self.refresh))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_records_activity_at_most_hourly(self) -> None:
+        from datetime import timedelta
+        from django.utils import timezone
+        self.assertIsNone(self.user.last_login)
+
+        token = self._refresh_with(str(self.refresh)).data['refresh']
+        self.user.refresh_from_db()
+        first = self.user.last_login
+        self.assertIsNotNone(first)
+
+        # A second refresh within the hour does not write again.
+        token = self._refresh_with(token).data['refresh']
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.last_login, first)
+
+        # An older one is brought forward.
+        stale = timezone.now() - timedelta(hours=2)
+        User.objects.filter(pk=self.user.pk).update(last_login=stale)
+        self._refresh_with(token)
+        self.user.refresh_from_db()
+        self.assertGreater(self.user.last_login, stale)
+
     def test_refresh_token_missing(self) -> None:
         """Test refresh fails without token."""
         response = self.client.post(self.refresh_url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_refresh_with_a_malformed_body_is_a_bad_request(self) -> None:
+        for body in ([str(self.refresh)], 'refresh', {'refresh': 123}, {'refresh': [str(self.refresh)]}):
+            with self.subTest(body=body):
+                response = self.client.post(self.refresh_url, body, format='json')
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_refresh_token_invalid(self) -> None:
         """Test refresh fails with invalid token."""
@@ -302,6 +379,26 @@ class PasswordResetFlowTests(APITestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn('/reset-password/', mail.outbox[0].body)
         self.assertIn('lang=fr', mail.outbox[0].body)
+
+    def test_password_reset_request_retries_a_dropped_smtp_connection(self) -> None:
+        import smtplib
+        from django.core.mail import EmailMessage
+        real_send = EmailMessage.send
+        calls = []
+
+        def flaky_send(message: EmailMessage, *args: Any, **kwargs: Any) -> int:
+            calls.append(1)
+            if len(calls) == 1:
+                raise smtplib.SMTPServerDisconnected('Connection unexpectedly closed')
+            return real_send(message, *args, **kwargs)
+
+        with patch('authentication.views.time.sleep'), \
+                patch('authentication.views.EmailMessage.send', autospec=True, side_effect=flaky_send):
+            response = self.client.post(self.request_url, {'email': 'reset@example.com'}, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(mail.outbox), 1)
 
     def test_password_reset_request_is_silent_for_unknown_email(self) -> None:
         response = self.client.post(

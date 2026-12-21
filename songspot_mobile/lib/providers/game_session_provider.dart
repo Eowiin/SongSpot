@@ -9,6 +9,7 @@ import '../models/category.dart' as app_models;
 import '../services/analytics_service.dart';
 import '../services/api_service.dart';
 import '../services/audio_service.dart';
+import '../services/recent_songs.dart';
 import '../services/storage_service.dart';
 
 enum GuessResult { correct, wrong, none }
@@ -232,6 +233,7 @@ class GameSessionProvider extends ChangeNotifier {
       _snippetPlaysForTrack = 0;
       _currentTrack = _prefetchedTrack;
       _seenTrackIds.add(_currentTrack!.id);
+      unawaited(RecentSongs.instance.remember(_currentTrack!.id));
       _prefetchedTrack = null;
 
       final swapped = _audio.swapToPrefetch();
@@ -262,10 +264,12 @@ class GameSessionProvider extends ChangeNotifier {
         artist: _artistFilter,
         artistDeezerId: _artistDeezerId,
         excludeIds: List.from(_seenTrackIds),
+        recentIds: await RecentSongs.instance.forRequest(_seenTrackIds),
       );
       _currentTrack = Track.fromJson(data);
       _artistPoolSize = _currentTrack!.poolSize ?? _artistPoolSize;
       _seenTrackIds.add(_currentTrack!.id);
+      unawaited(RecentSongs.instance.remember(_currentTrack!.id));
 
       if (_currentTrack!.previewUrl != null) {
         await _loadAudioWithRetry(_currentTrack!.previewUrl!, _currentTrack!.id);
@@ -373,6 +377,7 @@ class GameSessionProvider extends ChangeNotifier {
         artist: _artistFilter,
         artistDeezerId: _artistDeezerId,
         excludeIds: List.from(_seenTrackIds),
+        recentIds: await RecentSongs.instance.forRequest(_seenTrackIds),
       );
       _prefetchedTrack = Track.fromJson(data);
       if (_prefetchedTrack!.previewUrl != null) {

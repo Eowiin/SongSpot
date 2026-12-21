@@ -964,6 +964,12 @@ abstract class AppLocalizations {
   /// **'Your favourites'**
   String get categoryYourFavourites;
 
+  /// Heading above the categories that cut the catalogue by era (80s, 90s, 2000s…) in the style picker.
+  ///
+  /// In en, this message translates to:
+  /// **'Decades'**
+  String get categoryDecades;
+
   /// No description provided for @categoryTrending.
   ///
   /// In en, this message translates to:

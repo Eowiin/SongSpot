@@ -99,6 +99,10 @@ class DuelProvider extends ChangeNotifier {
   StreamSubscription? _queueSub;
   StreamSubscription? _gameSub;
 
+  // The category of the current search, kept so a match the opponent never
+  // joined can go straight back to searching the same way.
+  String? _queuePlaylistId;
+
   // ── Public API ─────────────────────────────────────────────────────────────
 
   Future<void> loadElo() async {
@@ -112,6 +116,7 @@ class DuelProvider extends ChangeNotifier {
   Future<void> joinQueue({String? playlistId}) async {
     _setStatus(DuelStatus.queuing);
     _reset();
+    _queuePlaylistId = playlistId;
 
     final token = await _storage.getAccessToken();
     if (token == null) {
@@ -210,8 +215,13 @@ class DuelProvider extends ChangeNotifier {
       return;
     }
     final uri = Uri.parse('${ApiConfig.wsBaseUrl}/ws/duel/$_matchId/?token=$token');
+    final matchId = _matchId;
     _gameSub = _gameWs.messages.listen(_onGameMessage);
     _gameWs.statusChanges.listen((s) {
+      // This listener belongs to one match. Once the player has moved on —
+      // back to the queue after a cancelled match, or into the next one — a
+      // late close of this match's socket must not show them an error.
+      if (_matchId != matchId) return;
       final inGame = _status != DuelStatus.idle &&
           _status != DuelStatus.finished &&
           _status != DuelStatus.error;
@@ -253,7 +263,23 @@ class DuelProvider extends ChangeNotifier {
         notifyListeners();
       case 'reconnect_state':
         _handleReconnectState(msg);
+      case 'match_cancelled':
+        _handleMatchCancelled();
     }
+  }
+
+  /// The opponent never joined the game socket, so the server called the
+  /// match off. Nothing was played; go straight back to searching instead of
+  /// leaving the player on a loading screen.
+  Future<void> _handleMatchCancelled() async {
+    debugPrint('[DuelProvider] match cancelled: opponent never joined');
+    _matchId = null; // Detaches this match's socket listener first.
+    _roundTimer?.cancel();
+    _roundTimer = null;
+    await _gameSub?.cancel();
+    _gameSub = null;
+    await _gameWs.disconnect();
+    await joinQueue(playlistId: _queuePlaylistId);
   }
 
   void _handleRoundStart(Map<String, dynamic> msg) {

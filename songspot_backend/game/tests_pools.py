@@ -112,6 +112,13 @@ class MixWeightsTests(PoolsTestCase):
         self._sessions('pop', 30)
         self.assertGreater(pools.mix_weights()[str(self.kpop.id)], 0)
 
+    def test_decades_stay_out_of_the_mix(self) -> None:
+        # Their songs are already in the genres; in the mix too, those would
+        # come up twice as often.
+        decade = _stock('decade_2010s', 'Decade One')
+        self._sessions('decade_2010s', 50)
+        self.assertNotIn(str(decade.id), pools.mix_weights())
+
     def test_an_empty_category_is_left_out(self) -> None:
         empty = Playlist.objects.create(name='J-pop', category='jpop')
         self._sessions('jpop', 50)

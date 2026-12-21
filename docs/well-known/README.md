@@ -1,6 +1,6 @@
 # Association de domaine pour l'autofill des mots de passe
 
-Ces deux fichiers lient le site `songspot.eowinstudio.com` à l'app mobile
+Ces deux fichiers lient le site `songspot.ethansaux.fr` à l'app mobile
 `com.songspot.app`. Une fois en place, un gestionnaire de mots de passe qui a
 enregistré l'entrée du site la propose **directement** dans l'app, sans que
 l'utilisateur ait à la chercher.
@@ -11,8 +11,8 @@ l'utilisateur doit sélectionner l'entrée à la main.
 
 | Fichier | URL finale | Plateforme |
 |---|---|---|
-| `assetlinks.json` | `https://songspot.eowinstudio.com/.well-known/assetlinks.json` | Android |
-| `apple-app-site-association` | `https://songspot.eowinstudio.com/.well-known/apple-app-site-association` | iOS |
+| `assetlinks.json` | `https://songspot.ethansaux.fr/.well-known/assetlinks.json` | Android |
+| `apple-app-site-association` | `https://songspot.ethansaux.fr/.well-known/apple-app-site-association` | iOS |
 
 ## État — vérifié le 2026-08-31
 
@@ -39,7 +39,7 @@ L'entitlement est déjà dans `songspot_mobile/ios/Runner/Runner.entitlements` :
 ```xml
 <key>com.apple.developer.associated-domains</key>
 <array>
-    <string>webcredentials:songspot.eowinstudio.com</string>
+    <string>webcredentials:songspot.ethansaux.fr</string>
 </array>
 ```
 
@@ -78,7 +78,7 @@ main, en local.
    Apple connecté ait le rôle **Account Holder** ou **Admin** ; en rôle
    Developer, l'opération échoue silencieusement ou demande une validation.
 
-6. Le champ **Domains** doit déjà afficher `webcredentials:songspot.eowinstudio.com`
+6. Le champ **Domains** doit déjà afficher `webcredentials:songspot.ethansaux.fr`
    (Xcode lit le fichier d'entitlements existant). Si la liste est vide, ajouter
    la ligne à la main avec le `+`.
 
@@ -115,7 +115,7 @@ prendre jusqu'à 24 h. Pour tester immédiatement contre le serveur, ajouter
 temporairement `?mode=developer` au domaine :
 
 ```xml
-<string>webcredentials:songspot.eowinstudio.com?mode=developer</string>
+<string>webcredentials:songspot.ethansaux.fr?mode=developer</string>
 ```
 
 puis sur l'appareil : **Réglages → Développeur → Associated Domains Development**
@@ -191,7 +191,7 @@ L'autofill de mots de passe utilise une relation différente :
 C'est celle du fichier de ce dossier. Copier l'extrait de la Play Console tel
 quel casserait l'autofill — seule l'empreinte est à reprendre, pas la relation.
 
-Si un jour l'app gère les App Links (ouvrir `songspot.eowinstudio.com/...`
+Si un jour l'app gère les App Links (ouvrir `songspot.ethansaux.fr/...`
 directement dans l'app, ce qui demande aussi des `intent-filter` avec
 `android:autoVerify="true"` dans le manifeste), les deux relations peuvent
 coexister dans le même objet :
@@ -233,7 +233,7 @@ Le repo est déjà cloné en `/var/www/songspot` sur le serveur, et le web root
 statique est `/var/www/songspot-web` (voir `docs/WEB_DEPLOYMENT.md`).
 
 ```bash
-ssh <user>@songspot.eowinstudio.com
+ssh <user>@songspot.ethansaux.fr
 
 cd /var/www/songspot && git pull
 
@@ -282,23 +282,23 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ```bash
 # Android — doit renvoyer le JSON, en application/json, en 200
-curl -sSL -D- https://songspot.eowinstudio.com/.well-known/assetlinks.json -o /dev/null
-curl -s https://songspot.eowinstudio.com/.well-known/assetlinks.json | jq .
+curl -sSL -D- https://songspot.ethansaux.fr/.well-known/assetlinks.json -o /dev/null
+curl -s https://songspot.ethansaux.fr/.well-known/assetlinks.json | jq .
 
 # iOS — 200, application/json, et surtout AUCUNE redirection.
 # -I sans -L : un 301 ici signifie que c'est cassé, Apple ne suit pas les
 # redirections sur ce fichier.
-curl -sI https://songspot.eowinstudio.com/.well-known/apple-app-site-association
+curl -sI https://songspot.ethansaux.fr/.well-known/apple-app-site-association
 ```
 
 Validation par les outils des plateformes :
 
 ```bash
 # Google vérifie la signature et le lien
-curl -s 'https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://songspot.eowinstudio.com&relation=delegate_permission/common.get_login_creds' | jq .
+curl -s 'https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://songspot.ethansaux.fr&relation=delegate_permission/common.get_login_creds' | jq .
 
 # Ce que le CDN d'Apple a réellement mis en cache (peut prendre 24 h à se peupler)
-curl -s https://app-site-association.cdn-apple.com/a/v1/songspot.eowinstudio.com | jq .
+curl -s https://app-site-association.cdn-apple.com/a/v1/songspot.ethansaux.fr | jq .
 ```
 
 Sur l'appareil, l'association est résolue **à l'installation**, pas à chaque

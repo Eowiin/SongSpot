@@ -200,6 +200,18 @@ class PlaylistListViewTests(APITestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_genres_by_name_then_decades_oldest_first(self) -> None:
+        for category, name in [('decade_2010s', '2010s'), ('decade_1980s', '80s'), ('afrobeats', 'Afrobeats')]:
+            playlist = Playlist.objects.create(name=name, category=category)
+            PlaylistTrack.objects.create(
+                playlist=playlist, track=_make_track(title=f'{name} Song'), order_in_playlist=1,
+            )
+        response = self.client.get(self.url)
+        self.assertEqual(
+            [r['name'] for r in response.data],
+            ['Afrobeats', 'Hip-Hop / Rap', 'Pop', '80s', '2010s'],
+        )
+
     def test_each_entry_has_required_fields(self) -> None:
         response = self.client.get(self.url)
         for entry in response.data:
@@ -247,6 +259,57 @@ class NextSongViewTests(APITestCase):
             response = self.client.get(self.url, {'playlist': str(self.pop_playlist.id), 'exclude': exclude})
             self.assertEqual(response.status_code, status.HTTP_200_OK)
             self.assertNotEqual(response.data['id'], exclude)
+
+    def _post(self, **body: Any) -> Any:
+        return self.client.post(f'{self.url}?v=2', body, format='json')
+
+    def test_post_takes_the_same_request_as_a_json_body(self) -> None:
+        response = self._post(playlist=str(self.rock_playlist.id))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], str(self.rock.id))
+        self.assertIn('round_token', response.data)
+
+    def test_post_excludes_this_games_songs(self) -> None:
+        for _ in range(5):
+            response = self._post(playlist=str(self.pop_playlist.id), exclude=[str(self.pop1.id)])
+            self.assertEqual(response.data['id'], str(self.pop2.id))
+
+    def test_songs_from_earlier_games_are_avoided_while_others_remain(self) -> None:
+        for _ in range(5):
+            response = self._post(playlist=str(self.pop_playlist.id), recent=[str(self.pop1.id)])
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data['id'], str(self.pop2.id))
+
+    def test_earlier_games_come_back_rather_than_ending_the_game(self) -> None:
+        # pop2 was played in this game, pop1 in an earlier one: pop1 is all
+        # that is left, so it plays instead of a "no more songs" 404.
+        response = self._post(
+            playlist=str(self.pop_playlist.id),
+            exclude=[str(self.pop2.id)],
+            recent=[str(self.pop1.id)],
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], str(self.pop1.id))
+
+    def test_this_games_songs_still_never_repeat(self) -> None:
+        response = self._post(
+            playlist=str(self.pop_playlist.id),
+            exclude=[str(self.pop1.id), str(self.pop2.id)],
+            recent=[str(self.pop1.id)],
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_lists_well_past_the_old_url_limit_are_accepted(self) -> None:
+        import uuid as uuid_mod
+        # 300 IDs is ~12 KB: a 414 from nginx as a query string.
+        recent = [str(uuid_mod.uuid4()) for _ in range(299)] + [str(self.pop1.id)]
+        response = self._post(playlist=str(self.pop_playlist.id), recent=recent)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], str(self.pop2.id))
+
+    def test_post_rejects_ids_that_are_not_track_ids(self) -> None:
+        response = self._post(playlist=str(self.pop_playlist.id), recent=['not-a-uuid'])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_404_when_playlist_is_empty(self) -> None:
         empty = Playlist.objects.create(name='Empty', category='kpop')
@@ -467,6 +530,39 @@ class SubmitScoreViewTests(APITestCase):
         response = self.client.post(self.url, self._payload(), format='json')
         for field in ('id', 'genre', 'songs_played', 'songs_correct', 'best_streak', 'total_score'):
             self.assertIn(field, response.data)
+
+    def test_unfinished_game_counts_for_the_best_streak_only(self) -> None:
+        session = '6f1c2a52-4b0f-4c55-9a3e-8f6f4b8c1d10'
+        self.client.post(self.url, self._payload(
+            session_uuid=session, is_partial=True, best_streak=9, total_score=500, songs_played=12,
+        ), format='json')
+        best = UserBest.objects.get(user=self.user)
+        self.assertEqual(best.best_streak_overall, 9)
+        self.assertEqual(best.per_genre['pop']['best_streak'], 9)
+        # The rest waits for the game to finish.
+        self.assertEqual(best.best_score_overall, 0)
+        self.assertEqual(best.total_songs_played, 0)
+
+        # Saving the same unfinished game again changes nothing twice.
+        self.client.post(self.url, self._payload(
+            session_uuid=session, is_partial=True, best_streak=9, total_score=520, songs_played=13,
+        ), format='json')
+        best.refresh_from_db()
+        self.assertEqual(best.total_songs_played, 0)
+
+        # Finishing it counts the totals once.
+        self.client.post(self.url, self._payload(
+            session_uuid=session, is_partial=False, best_streak=9, total_score=600, songs_played=15,
+        ), format='json')
+        best.refresh_from_db()
+        self.assertEqual(best.best_score_overall, 600)
+        self.assertEqual(best.total_songs_played, 15)
+        self.assertEqual(best.best_streak_overall, 9)
+
+    def test_unfinished_game_never_lowers_the_best_streak(self) -> None:
+        self.client.post(self.url, self._payload(best_streak=12), format='json')
+        self.client.post(self.url, self._payload(is_partial=True, best_streak=3), format='json')
+        self.assertEqual(UserBest.objects.get(user=self.user).best_streak_overall, 12)
 
     def test_second_better_score_updates_user_best(self) -> None:
         self.client.post(self.url, self._payload(total_score=100), format='json')

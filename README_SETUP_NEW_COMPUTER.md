@@ -16,8 +16,8 @@ installation d'un poste de développement et de release.
 | Compte GitHub CLI trouvé | `Ethan-dev27` — session locale expirée à renouveler |
 | Branche de travail | `dev` |
 | Branche de production backend | `main` |
-| Backend public | `https://songspot.eowinstudio.com` |
-| API / WebSocket | `https://songspot.eowinstudio.com/api` / `wss://songspot.eowinstudio.com` |
+| Backend public | `https://songspot.ethansaux.fr` |
+| API / WebSocket | `https://songspot.ethansaux.fr/api` / `wss://songspot.ethansaux.fr` |
 | Android package / iOS Bundle ID | `com.songspot.app` |
 | Apple Team ID | `WM42CA5NH5` |
 | Firebase | projet `songspot-c58e1`, numéro `774095310145` |
@@ -128,7 +128,7 @@ et présence d'au moins un second administrateur fiable.
 |---|---|
 | GitHub organisation/utilisateur `Eowiin` | admin du repo, Actions, secrets et branches protégées |
 | Hébergeur du VPS | accès console/rescue, facturation, sauvegardes/snapshots |
-| Registrar/DNS de `eowinstudio.com` | modification des enregistrements DNS |
+| Registrar/DNS de `ethansaux.fr` (et `eowinstudio.com`, à garder enregistré tant que d'anciennes versions de l'app l'appellent) | modification des enregistrements DNS, renouvellement |
 | Apple Developer | équipe `WM42CA5NH5`, rôle permettant certificats/identifiants |
 | App Store Connect | accès à SongSpot, TestFlight, soumissions, IAP, contrats/fiscalité |
 | Google Play Console | accès à `com.songspot.app`, releases, App Signing et commandes |
@@ -378,9 +378,9 @@ local peut utiliser SQLite et des credentials dédiés au développement.
 Créer/restaurer `songspot_mobile/.env`. Pour la prod actuelle :
 
 ```env
-SERVER_URL=https://songspot.eowinstudio.com
-API_BASE_URL=https://songspot.eowinstudio.com/api
-WS_BASE_URL=wss://songspot.eowinstudio.com
+SERVER_URL=https://songspot.ethansaux.fr
+API_BASE_URL=https://songspot.ethansaux.fr/api
+WS_BASE_URL=wss://songspot.ethansaux.fr
 ```
 
 Puis :
@@ -432,8 +432,8 @@ tester le nouveau poste.
 Contrôles après déploiement :
 
 ```bash
-curl -fsS https://songspot.eowinstudio.com/app-ads.txt
-curl -I https://songspot.eowinstudio.com/admin/
+curl -fsS https://songspot.ethansaux.fr/app-ads.txt
+curl -I https://songspot.ethansaux.fr/admin/
 ```
 
 Puis vérifier connexion, création/join de room, audio, WebSocket, logs Sentry et

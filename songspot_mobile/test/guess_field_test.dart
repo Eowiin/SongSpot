@@ -215,4 +215,34 @@ void main() {
     final listY = tester.getTopLeft(find.text('Alpha')).dy;
     expect(listY, lessThan(fieldY));
   });
+
+  group('SelectionClampFormatter', () {
+    const formatter = SelectionClampFormatter();
+    const old = TextEditingValue(
+      text: 'blinding lights',
+      selection: TextSelection.collapsed(offset: 15),
+    );
+
+    test('clamps a selection past the end of a wiped field', () {
+      final fixed = formatter.formatEditUpdate(
+        old,
+        const TextEditingValue(
+          text: '',
+          selection: TextSelection(baseOffset: 0, extentOffset: 15),
+          composing: TextRange(start: 0, end: 15),
+        ),
+      );
+      expect(fixed.text, '');
+      expect(fixed.selection, const TextSelection.collapsed(offset: 0));
+      expect(fixed.composing, TextRange.empty);
+    });
+
+    test('leaves a valid value untouched', () {
+      const value = TextEditingValue(
+        text: 'blinding',
+        selection: TextSelection.collapsed(offset: 8),
+      );
+      expect(identical(formatter.formatEditUpdate(old, value), value), isTrue);
+    });
+  });
 }

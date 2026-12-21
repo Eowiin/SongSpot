@@ -69,3 +69,29 @@ class UpdateTrackMetadataCommandTests(TestCase):
         self.assertEqual(track.cover_url, 'https://example.com/search-cover.jpg')
         self.assertEqual(track.release_year, 2004)
         self.assertEqual(track.genre, 'Pop')
+
+
+class RenormalizeTitlesTests(TestCase):
+    """Rows imported under older title rules are brought up to date."""
+
+    def test_stale_derived_fields_are_recomputed(self) -> None:
+        from io import StringIO
+        from django.core.management import call_command
+        from game.models import Track
+        stale = Track.objects.create(title='With Or Without You (Remastered 2007)', artist='U2')
+        fresh = Track.objects.create(title='Blinding Lights', artist='The Weeknd')
+        # What the old rules stored for it: the whole title, read as a guest.
+        Track.objects.filter(pk=stale.pk).update(norm_title='with or without you remastered 2007', is_variant=False)
+
+        call_command('renormalize_titles', '--dry-run', stdout=StringIO())
+        stale.refresh_from_db()
+        self.assertEqual(stale.norm_title, 'with or without you remastered 2007')
+
+        out = StringIO()
+        call_command('renormalize_titles', '--batch-size', '1', stdout=out)
+        stale.refresh_from_db()
+        fresh.refresh_from_db()
+        self.assertEqual(stale.norm_title, 'with or without you')
+        self.assertTrue(stale.is_variant)
+        self.assertEqual(fresh.norm_title, 'blinding lights')
+        self.assertIn('norm_title on 1 ', out.getvalue())

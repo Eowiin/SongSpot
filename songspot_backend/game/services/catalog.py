@@ -1229,6 +1229,44 @@ def _deezer(max_wait: Optional[float] = None) -> DeezerService:
     return DeezerService(http=DeezerHttp(max_wait=max_wait))
 
 
+# Ceilings on a candidate lane, in milliseconds. A lane whose
+# matches number in the hundreds of thousands — two-letter word prefixes
+# (`hu`, `ke`), or several short words (`la do`, `no re`) — has to read every
+# match from disk before it can sort by rank: measured on prod, 3.5 to 5.6 s
+# alone, and 111 s once a few players typed at the same moment, long enough to
+# stall every other request the process was serving. Past this ceiling the
+# lane is dropped, and the player gets the other lanes now, with the next
+# keystroke narrowing the query anyway. The substring lane carries most
+# results, so it gets more room than the word-prefix lane, which only adds
+# later-word matches to a two-letter query.
+MATCHES_LANE_TIMEOUT_MS = 3000
+WORD_PREFIX_LANE_TIMEOUT_MS = 1000
+
+
+def _bounded(rows: QuerySet[Track], lane: str, timeout_ms: int) -> list[Track]:
+    """Evaluate one candidate lane, or return nothing if it runs too long."""
+    from django.db import DatabaseError, connection
+    if connection.vendor != 'postgresql':
+        return list(rows)
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT current_setting('statement_timeout')")
+                previous = cursor.fetchone()[0]
+                cursor.execute('SET LOCAL statement_timeout = %s', [timeout_ms])
+            result = list(rows)
+            # A caller may own the outer transaction: give its later
+            # statements back their own deadline.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
+            return result
+    except DatabaseError as exc:
+        if getattr(exc.__cause__, 'pgcode', None) != '57014':  # query_canceled
+            raise
+        logger.warning('search_lane_timeout lane=%s', lane)
+        return []
+
+
 def _candidates(matches: Q, query: str) -> list[Track]:
     """Bounded full-text candidates plus exact title and artist lanes."""
     phrase = normalize_query(query)
@@ -1274,12 +1312,24 @@ def _candidates(matches: Q, query: str) -> list[Track]:
             import re
             word_prefix = r'(^| )' + re.escape(phrase)
             words = base.filter(Q(search_title__regex=word_prefix) | Q(search_artist__regex=word_prefix))
-        for track in words.order_by('-rank', 'id')[:200]:
+        for track in _bounded(words.order_by('-rank', 'id')[:200], 'word_prefix',
+                              WORD_PREFIX_LANE_TIMEOUT_MS):
             if track.id not in seen:
                 local.append(track)
                 seen.add(track.id)
         return local
-    local.extend(t for t in base.filter(matches).order_by('-rank', 'id')[:200] if t.id not in seen)
+    if ' ' in phrase:
+        # The whole phrase as a prefix rides the btree prefix indexes and stays
+        # cheap. It keeps `la do` answering ("La Donna…") on the day the
+        # substring lane below runs out of time on its two-letter words.
+        starts = Q(search_title__startswith=phrase) | Q(search_artist__startswith=phrase)
+        for track in _bounded(base.filter(starts).order_by('-rank', 'id')[:200], 'phrase_prefix',
+                              MATCHES_LANE_TIMEOUT_MS):
+            if track.id not in seen:
+                local.append(track)
+                seen.add(track.id)
+    ranked = base.filter(matches).order_by('-rank', 'id')[:200]
+    local.extend(t for t in _bounded(ranked, 'matches', MATCHES_LANE_TIMEOUT_MS) if t.id not in seen)
     return local
 
 

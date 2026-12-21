@@ -226,6 +226,7 @@ class _GuessFieldState extends State<GuessField> {
               focusNode: widget.focusNode,
               autofocus: widget.autofocus,
               textInputAction: TextInputAction.search,
+              inputFormatters: const [SelectionClampFormatter()],
               style: const TextStyle(color: AppTheme.textPrimary),
               decoration: InputDecoration(
                 hintText: widget.hintText,
@@ -448,6 +449,41 @@ class _Cover extends StatelessWidget {
       height: 36,
       fit: BoxFit.cover,
       errorBuilder: (_, _, _) => placeholder,
+    );
+  }
+}
+
+
+/// Keeps the keyboard's cursor and selection inside the text.
+///
+/// Some Android keyboards (seen on a TECNO KM4, Android 15) report a selection
+/// past the end of the text, such as offset 15 in an empty field after the
+/// player wiped a guess. Flutter takes the value as given, and the selection
+/// handles then crash the app with `RangeError (end): Only valid value is 0`.
+/// Clamping here, where every keyboard edit passes, keeps such a value out.
+class SelectionClampFormatter extends TextInputFormatter {
+  const SelectionClampFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final length = newValue.text.length;
+    final selection = newValue.selection;
+    final composing = newValue.composing;
+    final selectionOk = !selection.isValid ||
+        (selection.baseOffset <= length && selection.extentOffset <= length);
+    final composingOk = !composing.isValid || composing.end <= length;
+    if (selectionOk && composingOk) return newValue;
+    return newValue.copyWith(
+      selection: selectionOk
+          ? selection
+          : selection.copyWith(
+              baseOffset: selection.baseOffset.clamp(0, length),
+              extentOffset: selection.extentOffset.clamp(0, length),
+            ),
+      composing: composingOk ? composing : TextRange.empty,
     );
   }
 }

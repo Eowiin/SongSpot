@@ -80,11 +80,45 @@ class ArtistSerializer(serializers.ModelSerializer):
     Deezer entity instead of an ambiguous name.
     """
     picture_url = serializers.CharField(allow_null=True)
+    known_for = serializers.SerializerMethodField()
 
     class Meta:
         model = Artist
-        fields = ('deezer_id', 'name', 'picture_url', 'nb_fan')
+        fields = ('deezer_id', 'name', 'picture_url', 'nb_fan', 'known_for')
         read_only_fields = fields
+
+    def get_known_for(self, artist: Artist) -> str | None:
+        # Filled by the view, and only for a name the list shows more than
+        # once: see `known_for_homonyms`.
+        return self.context.get('known_for', {}).get(artist.deezer_id)
+
+
+def known_for_homonyms(artists: list[Artist]) -> dict[int, str]:
+    """
+    The best-known song of each artist whose name another row shares.
+
+    Deezer holds six different acts called "Mavi", all with a photo, and the
+    picker showed nothing else to tell them apart: a player who wanted the
+    rapper took the first row and got a Turkish singer. One title under the
+    name is enough to tell them apart. Names seen once get nothing, which
+    keeps this to a handful of lookups on the rare page that needs any.
+    """
+    from collections import Counter
+    from .services.matching import normalize_query
+    counts = Counter(normalize_query(a.name) for a in artists)
+    known_for: dict[int, str] = {}
+    for artist in artists:
+        if artist.deezer_id is None or counts[normalize_query(artist.name)] < 2:
+            continue
+        title = (
+            Track.objects.filter(deezer_artist_id=artist.deezer_id)
+            .order_by('-rank', 'id')
+            .values_list('title', flat=True)
+            .first()
+        )
+        if title:
+            known_for[artist.deezer_id] = title
+    return known_for
 
 
 class GuessSerializer(serializers.Serializer):
@@ -102,6 +136,25 @@ class GuessSerializer(serializers.Serializer):
     guess_deezer_id = serializers.IntegerField(required=False, allow_null=True)
     guess_title = serializers.CharField(required=False, allow_blank=True, default='')
     guess_artist = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class NextSongRequestSerializer(serializers.Serializer):
+    """
+    The body of POST /api/game/next-song/. See NextSongView.
+
+    The lists are capped by the view (most recent kept); the bound here only
+    stops a request from making the server parse an absurd amount of JSON.
+    """
+    playlist = serializers.UUIDField(required=False, allow_null=True)
+    artist = serializers.CharField(required=False, allow_blank=True, default='')
+    artist_id = serializers.IntegerField(required=False, allow_null=True)
+    mix = serializers.BooleanField(required=False, default=False)
+    exclude = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list, max_length=1000,
+    )
+    recent = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list, max_length=1000,
+    )
 
 
 class GameScoreSubmitSerializer(serializers.Serializer):

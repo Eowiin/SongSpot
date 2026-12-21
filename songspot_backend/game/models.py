@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models
+from django.utils import timezone
 
 if TYPE_CHECKING:
     from authentication.models import User
@@ -364,7 +365,20 @@ CATEGORY_CHOICES = [
     ('jpop', 'J-pop'),
     ('bollywood', 'Bollywood'),
     ('disco', 'Disco / Funk / Soul'),
+    # Decades: the same editorial sources, cut by era instead of genre.
+    # Listed after the genres, oldest first, wherever categories are listed.
+    ('decade_1960s', '60s'),
+    ('decade_1970s', '70s'),
+    ('decade_1980s', '80s'),
+    ('decade_1990s', '90s'),
+    ('decade_2000s', '2000s'),
+    ('decade_2010s', '2010s'),
+    ('decade_2020s', '2020s'),
 ]
+
+#: Categories that cut the catalogue by era. Their songs are also in the genre
+#: categories, so the all-genre mix leaves them out (see pools.mix_weights).
+DECADE_CATEGORIES = frozenset(key for key, _ in CATEGORY_CHOICES if key.startswith('decade_'))
 
 
 class Playlist(models.Model):
@@ -634,6 +648,9 @@ class MatchmakingQueue(models.Model):
         Playlist, on_delete=models.SET_NULL, null=True, blank=True,
     )
     joined_at = models.DateTimeField(auto_now_add=True)
+    # Touched by the owning socket's match loop every few seconds; an entry
+    # that stops being touched belongs to a socket that is gone.
+    last_seen_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         db_table = 'matchmaking_queue'
@@ -665,6 +682,22 @@ class UserBest(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} — best {self.best_score_overall}"
+
+    def update_streak_from(self, score: 'GameScore') -> bool:
+        """Raise the best streaks to this game's, leaving every other figure alone."""
+        changed = False
+        if score.best_streak > self.best_streak_overall:
+            self.best_streak_overall = score.best_streak
+            changed = True
+        if score.genre:
+            entry = self.per_genre.get(score.genre, {'best_score': 0, 'best_streak': 0, 'songs_played': 0})
+            if score.best_streak > entry['best_streak']:
+                entry['best_streak'] = score.best_streak
+                self.per_genre[score.genre] = entry
+                changed = True
+        if changed:
+            self.save(update_fields=['best_streak_overall', 'per_genre'])
+        return changed
 
     def update_from_score(self, score: 'GameScore') -> bool:
         changed = False

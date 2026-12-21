@@ -319,6 +319,9 @@ EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True') == 'True'
 EMAIL_USE_SSL = os.environ.get('EMAIL_USE_SSL', 'False') == 'True'
+# Seconds before an SMTP call gives up. Django's default is no timeout, so a
+# relay that stops answering would hold a request thread forever.
+EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', '15'))
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'no-reply@songspot.app')
 PASSWORD_RESET_BASE_URL = os.environ.get('PASSWORD_RESET_BASE_URL', '')
 PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '86400'))
@@ -393,11 +396,14 @@ FCM_SERVICE_ACCOUNT_JSON = os.environ.get('FCM_SERVICE_ACCOUNT_JSON')
 
 # Sentry error monitoring (only active in production, when DEBUG=False)
 if not DEBUG and os.environ.get('SENTRY_DSN'):
+    from sentry_sdk.scrubber import EventScrubber
+    from .sentry_scrubbing import SENTRY_DENYLIST
     sentry_sdk.init(
         dsn=os.environ.get('SENTRY_DSN'),
         traces_sample_rate=0.1,
         profiles_sample_rate=0.1,
         send_default_pii=False,
+        event_scrubber=EventScrubber(denylist=SENTRY_DENYLIST, recursive=True),
         environment=os.environ.get('SENTRY_ENVIRONMENT', 'production'),
         release=os.environ.get('APP_VERSION', '1.0.0'),
     )

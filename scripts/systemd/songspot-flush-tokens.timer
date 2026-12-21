@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily purge of expired SongSpot refresh tokens
+
+[Timer]
+# Before the 02:30 backup, so the dump does not carry dead tokens.
+OnCalendar=*-*-* 01:45:00
+Persistent=true
+RandomizedDelaySec=600
+
+[Install]
+WantedBy=timers.target
