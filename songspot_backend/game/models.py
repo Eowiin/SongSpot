@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models
+from django.utils import timezone
 
 if TYPE_CHECKING:
     from authentication.models import User
@@ -634,6 +635,9 @@ class MatchmakingQueue(models.Model):
         Playlist, on_delete=models.SET_NULL, null=True, blank=True,
     )
     joined_at = models.DateTimeField(auto_now_add=True)
+    # Touched by the owning socket's match loop every few seconds; an entry
+    # that stops being touched belongs to a socket that is gone.
+    last_seen_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         db_table = 'matchmaking_queue'
