@@ -46,12 +46,6 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
 
-    # Statistics
-    games_played = models.PositiveIntegerField(default=0)
-    games_won = models.PositiveIntegerField(default=0, help_text="Games where user guessed correctly")
-    total_points = models.PositiveIntegerField(default=0)
-    perfect_games = models.PositiveIntegerField(default=0, help_text="Games won on first snippet (6 points)")
-
     created_at = models.DateTimeField(default=timezone.now)
 
     objects = CustomUserManager()
@@ -79,20 +73,6 @@ class User(AbstractBaseUser, PermissionsMixin):
     def save(self, *args: Any, **kwargs: Any) -> None:
         self.email = self.normalize_email_value(self.email)
         super().save(*args, **kwargs)
-
-    @property
-    def win_rate(self) -> float:
-        """Calculate win percentage."""
-        if self.games_played == 0:
-            return 0.0
-        return round((self.games_won / self.games_played) * 100, 1)
-
-    @property
-    def average_points(self) -> float:
-        """Calculate average points per game."""
-        if self.games_played == 0:
-            return 0.0
-        return round(self.total_points / self.games_played, 1)
 
 
 class UserDevicePushToken(models.Model):

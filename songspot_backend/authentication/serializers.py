@@ -43,23 +43,11 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ('id',)
 
 class UserProfileSerializer(serializers.ModelSerializer):
-    win_rate = serializers.FloatField(read_only=True)
-    average_points = serializers.FloatField(read_only=True)
-
+    # Stats live in game.UserBest and game.GameScore; see UserStatsView.
     class Meta:
         model = User
-        fields = (
-            'id', 'email', 'username',
-            'games_played', 'games_won', 'win_rate',
-            'total_points', 'average_points',
-            'perfect_games',
-        )
-        read_only_fields = (
-            'id', 'email', 'username',
-            'games_played', 'games_won', 'win_rate',
-            'total_points', 'average_points',
-            'perfect_games',
-        )
+        fields = ('id', 'email', 'username')
+        read_only_fields = ('id', 'email', 'username')
 
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField(required=True)

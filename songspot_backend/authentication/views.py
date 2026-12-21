@@ -828,10 +828,6 @@ class DataExportView(APIView):
                 'id': str(user.id),
                 'username': user.username,
                 'email': user.email,
-                'games_played': user.games_played,
-                'games_won': user.games_won,
-                'total_points': user.total_points,
-                'perfect_games': user.perfect_games,
                 'created_at': user.created_at.isoformat(),
             },
             'game_scores': [
