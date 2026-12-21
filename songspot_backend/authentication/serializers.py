@@ -52,15 +52,13 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'id', 'email', 'username',
             'games_played', 'games_won', 'win_rate',
             'total_points', 'average_points',
-            'current_streak', 'best_streak',
-            'last_played_date', 'perfect_games',
+            'perfect_games',
         )
         read_only_fields = (
             'id', 'email', 'username',
             'games_played', 'games_won', 'win_rate',
             'total_points', 'average_points',
-            'current_streak', 'best_streak',
-            'last_played_date', 'perfect_games',
+            'perfect_games',
         )
 
 class LoginSerializer(serializers.Serializer):
