@@ -1,0 +1,18 @@
+[Unit]
+Description=Delete expired SongSpot refresh tokens
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+# Same account as songspot.service: this VPS has no separate service user,
+# and the command needs the .env and database access the app already runs with.
+User=root
+WorkingDirectory=/var/www/songspot/songspot_backend
+EnvironmentFile=/var/www/songspot/songspot_backend/.env
+# simplejwt keeps a row per refresh token issued, and every refresh issues
+# one now that tokens rotate. This drops those past their expiry, and their
+# blacklist entries with them.
+ExecStart=/var/www/songspot/songspot_backend/.venv/bin/python manage.py flushexpiredtokens
+
+TimeoutStartSec=900

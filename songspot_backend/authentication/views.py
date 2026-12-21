@@ -22,7 +22,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.shortcuts import render
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.state import token_backend
+from rest_framework_simplejwt.exceptions import TokenBackendError, TokenError
 from django.urls import reverse
 from django.utils import timezone, translation
 from django.utils.encoding import force_bytes, force_str
@@ -476,22 +477,75 @@ class RefreshTokenView(APIView):
             )
 
         try:
-            refresh = RefreshToken(refresh_token)
-            _touch_last_login(refresh.get('user_id'))
-
-            data = {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
-            }
-
-            return Response(data, status=status.HTTP_200_OK)
-
+            new_refresh = _rotate_refresh_token(refresh_token)
         except TokenError:
             return error_response(
                 code=ErrorCode.INVALID_OR_EXPIRED_REFRESH_TOKEN,
                 message='Invalid or expired refresh token',
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
+        _touch_last_login(new_refresh['user_id'])
+        return Response(
+            {'access': str(new_refresh.access_token), 'refresh': str(new_refresh)},
+            status=status.HTTP_200_OK,
+        )
+
+
+# How long a refresh token that has just been replaced is still honoured.
+# The app shares one refresh between concurrent requests only since September
+# 2026, and a response lost on a bad network leaves the phone holding the
+# token the server has already replaced. Either would log the player out on
+# the spot; within this window they get a fresh pair instead. A token stolen
+# and replayed later than this is refused.
+REFRESH_REUSE_GRACE = timedelta(minutes=2)
+
+
+def _rotate_refresh_token(raw: str) -> RefreshToken:
+    """
+    Swap a refresh token for a new one, blacklisting the old.
+
+    ROTATE_REFRESH_TOKENS and BLACKLIST_AFTER_ROTATION were set, but this view
+    used to hand the same token back, so a refresh token stayed usable for its
+    whole 90 days however often it was used, and a stolen one could not be
+    told apart from the player's. Raises TokenError when the token is invalid,
+    expired, blacklisted outside the grace window, or names no active player.
+    """
+    try:
+        old = RefreshToken(raw)
+    except TokenError:
+        old = _recently_rotated(raw)
+    user = get_user_model().objects.filter(id=old['user_id'], is_active=True).first()
+    if user is None:
+        raise TokenError('No active user for this token')
+    old.blacklist()
+    # Only a token replaced here gets the grace window: one blacklisted by
+    # logout must stop working at once.
+    cache.add(_rotated_key(old['jti']), True, REFRESH_REUSE_GRACE.total_seconds())
+    return RefreshToken.for_user(user)
+
+
+def _rotated_key(jti: str) -> str:
+    return f'auth:rotated:{jti}'
+
+
+def _recently_rotated(raw: str) -> RefreshToken:
+    """
+    The token itself, if it is valid and was replaced by a refresh within the
+    grace window.
+
+    Re-raises TokenError otherwise. Signature, expiry and type are all checked
+    by the full verification; only the blacklist check is skipped, and replaced
+    by the window.
+    """
+    token = RefreshToken(raw, verify=False)
+    token.verify_token_type()
+    try:
+        token_backend.decode(raw, verify=True)  # signature and expiry
+    except TokenBackendError as exc:
+        raise TokenError(str(exc)) from exc
+    if not cache.get(_rotated_key(token['jti'])):
+        raise TokenError('Token is blacklisted')
+    return token
 
 
 class LogoutView(APIView):
