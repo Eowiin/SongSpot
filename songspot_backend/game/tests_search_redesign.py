@@ -312,6 +312,53 @@ class ShortPrefixTests(TestCase):
         self.assertNotIn(hidden, catalog._candidates(cast(Q, catalog._query_filter('li')), 'li'))
 
 
+class PopularLaneTests(TestCase):
+    """The popular-first shortcut must never change which tracks are returned."""
+
+    def _tracks(self, count: int, rank: int, word: str = 'temple') -> None:
+        Track.objects.bulk_create([
+            Track(title=f'{word} {rank} {i}', artist='Act', rank=rank + i,
+                  search_title=f'{word} {rank} {i}', search_artist='act')
+            for i in range(count)
+        ])
+
+    def _lanes(self, query: str) -> tuple[list[Track], list[str]]:
+        lanes: list[str] = []
+        real = catalog._bounded
+
+        def spy(rows: Any, lane: str, timeout_ms: int) -> list[Track]:
+            lanes.append(lane)
+            return real(rows, lane, timeout_ms)
+
+        with patch.object(catalog, '_bounded', spy):
+            rows = catalog._candidates(cast(Q, catalog._query_filter(query)), query)
+        return rows, lanes
+
+    def test_full_popular_lane_is_the_same_answer_without_the_full_read(self) -> None:
+        self._tracks(catalog.LANE_LIMIT + 20, catalog.POPULAR_RANK)
+        self._tracks(30, 1000)
+        rows, lanes = self._lanes('emp')
+        expected = Track.objects.filter(search_title__contains='emp').order_by('-rank', 'id')[:catalog.LANE_LIMIT]
+        self.assertEqual([t.id for t in rows], [t.id for t in expected])
+        self.assertEqual(lanes, ['matches_popular'])
+
+    def test_rarer_word_still_reaches_unpopular_tracks(self) -> None:
+        self._tracks(5, catalog.POPULAR_RANK)
+        self._tracks(5, 1000)
+        rows, lanes = self._lanes('emp')
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(lanes, ['matches_popular', 'matches'])
+
+    def test_popular_matches_survive_a_full_lane_timeout(self) -> None:
+        self._tracks(5, catalog.POPULAR_RANK)
+        self._tracks(5, 1000)
+        real = catalog._bounded
+        with patch.object(catalog, '_bounded', lambda rows, lane, timeout_ms: (
+                [] if lane == 'matches' else real(rows, lane, timeout_ms))):
+            rows = catalog._candidates(cast(Q, catalog._query_filter('emp')), 'emp')
+        self.assertEqual(len(rows), 5)
+
+
 class CompleteTitleArtistTests(TestCase):
     def test_repeated_title_artist_survives_popular_substring_candidates(self) -> None:
         artist = Artist.objects.create(deezer_id=18, name='NeS')
