@@ -28,6 +28,7 @@ class Command(BaseCommand):
         expected_indexes.append('tracks_search_rank')
         expected_indexes.append('artists_upper_name_trgm')
         expected_indexes.extend(f'tracks_search_{field}_short_rank' for field in ('title', 'artist'))
+        expected_indexes.extend(f'tracks_popular_{name}' for name in ('title_trgm', 'artist_trgm', 'words'))
         with connection.cursor() as cursor:
             cursor.execute('SELECT indexrelid::regclass::text, indisvalid FROM pg_index WHERE indexrelid::regclass::text = ANY(%s)', [expected_indexes])
             report['sql_indexes'] = dict(cursor.fetchall())

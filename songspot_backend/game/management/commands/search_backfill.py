@@ -3,6 +3,7 @@ from typing import Any
 from django.core.management.base import BaseCommand
 from django.db import connection
 from game.models import Track
+from game.services.catalog import POPULAR_RANK
 from game.services.matching import normalize_query
 
 
@@ -48,6 +49,13 @@ class Command(BaseCommand):
                     ('tracks_search_words', "ON tracks USING gin (to_tsvector('simple', search_title || ' ' || search_artist))"),
                     ('artists_blocked_search', 'ON artists (deezer_id) WHERE is_blocked'),
                     ('artists_upper_name_trgm', 'ON artists USING gin (upper(name::text) gin_trgm_ops)'),
+                ])
+                # Same expressions, popular tracks only: see catalog._top_ranked.
+                popular = f'WHERE rank >= {POPULAR_RANK}'
+                definitions.extend([
+                    ('tracks_popular_title_trgm', f'ON tracks USING gin (search_title gin_trgm_ops) {popular}'),
+                    ('tracks_popular_artist_trgm', f'ON tracks USING gin (search_artist gin_trgm_ops) {popular}'),
+                    ('tracks_popular_words', "ON tracks USING gin (to_tsvector('simple', search_title || ' ' || search_artist)) " + popular),
                 ])
                 for name, definition in definitions:
                     cursor.execute('SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(%s)', [name])
