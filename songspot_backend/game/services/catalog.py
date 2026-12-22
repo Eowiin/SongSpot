@@ -1241,6 +1241,34 @@ def _deezer(max_wait: Optional[float] = None) -> DeezerService:
 # later-word matches to a two-letter query.
 MATCHES_LANE_TIMEOUT_MS = 3000
 WORD_PREFIX_LANE_TIMEOUT_MS = 1000
+POPULAR_LANE_TIMEOUT_MS = 1000
+
+LANE_LIMIT = 200
+
+# Tracks at or above this rank have their own small partial indexes (see
+# `search_backfill`, which builds them from this constant). About 2% of the
+# catalogue: 186 000 of 9.9 million rows on prod, where `emp`, `your` and
+# `do it` each find over 350 matches among them.
+POPULAR_RANK = 400_000
+
+
+def _top_ranked(rows: QuerySet[Track], lane: str, timeout_ms: int) -> list[Track]:
+    """
+    The best-ranked matches of a lane, reading the popular tracks first.
+
+    A broad word matches tens of thousands of rows, and all of them have to
+    come off the disk before the best 200 are known: 3.8 s for `emp` on prod.
+    When the popular tracks alone fill the lane, nothing below them could have
+    made it in, so the answer is the same and the full read is skipped. When
+    they do not, the word is usually rare enough for the full lane to be quick,
+    and if that still times out the popular matches are kept.
+    """
+    ordered = rows.order_by('-rank', 'id')
+    popular = _bounded(ordered.filter(rank__gte=POPULAR_RANK)[:LANE_LIMIT],
+                       f'{lane}_popular', POPULAR_LANE_TIMEOUT_MS)
+    if len(popular) >= LANE_LIMIT:
+        return popular
+    return _bounded(ordered[:LANE_LIMIT], lane, timeout_ms) or popular
 
 
 def _bounded(rows: QuerySet[Track], lane: str, timeout_ms: int) -> list[Track]:
@@ -1312,8 +1340,7 @@ def _candidates(matches: Q, query: str) -> list[Track]:
             import re
             word_prefix = r'(^| )' + re.escape(phrase)
             words = base.filter(Q(search_title__regex=word_prefix) | Q(search_artist__regex=word_prefix))
-        for track in _bounded(words.order_by('-rank', 'id')[:200], 'word_prefix',
-                              WORD_PREFIX_LANE_TIMEOUT_MS):
+        for track in _top_ranked(words, 'word_prefix', WORD_PREFIX_LANE_TIMEOUT_MS):
             if track.id not in seen:
                 local.append(track)
                 seen.add(track.id)
@@ -1323,13 +1350,17 @@ def _candidates(matches: Q, query: str) -> list[Track]:
         # cheap. It keeps `la do` answering ("La Donna…") on the day the
         # substring lane below runs out of time on its two-letter words.
         starts = Q(search_title__startswith=phrase) | Q(search_artist__startswith=phrase)
-        for track in _bounded(base.filter(starts).order_by('-rank', 'id')[:200], 'phrase_prefix',
+        # Sorting on an expression keeps the planner off the rank index, which
+        # it otherwise walks from the top hoping to meet 200 matches: `do it`
+        # discarded 711 000 rows that way, in 4 s.
+        by_rank = (F('rank') + 0).desc()
+        for track in _bounded(base.filter(starts).order_by(by_rank, 'id')[:LANE_LIMIT], 'phrase_prefix',
                               MATCHES_LANE_TIMEOUT_MS):
             if track.id not in seen:
                 local.append(track)
                 seen.add(track.id)
-    ranked = base.filter(matches).order_by('-rank', 'id')[:200]
-    local.extend(t for t in _bounded(ranked, 'matches', MATCHES_LANE_TIMEOUT_MS) if t.id not in seen)
+    ranked = _top_ranked(base.filter(matches), 'matches', MATCHES_LANE_TIMEOUT_MS)
+    local.extend(t for t in ranked if t.id not in seen)
     return local
 
 
