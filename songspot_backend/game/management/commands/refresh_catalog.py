@@ -121,7 +121,12 @@ SOURCES = {
     # Deezer has no Indian editor to take sets from, and genre 81 read from
     # prod returns six tracks.
     'bollywood':  [5714603022],
-    'kpop':       [4096400722, 12244134951, 11012274682, 11012482922],
+    # Rudy, the K-Pop editor: current hits, new releases, the 3rd, 4th and 5th
+    # generations, then his party, rewind and stargirls sets. The last four take
+    # the pool from 242 songs to about 383 (December 2026). Not his 1st and 2nd
+    # generation sets: players ask for newer songs, not older.
+    'kpop':       [4096400722, 12244134951, 11012274682, 11012482922,
+                   13836015441, 7482846624, 11235373644, 10913889562],
     'jpop':       [6049895724, 5206929684],
     # The Rapstars set, one playlist per decade, plus the current one. Not
     # `Actu Rap` (1071669561): that is the new-releases playlist, it rotates
@@ -454,28 +459,39 @@ class Command(BaseCommand):
         the *links* go — the tracks themselves stay in the catalogue, still
         searchable and still valid answers; they simply stop being offered
         under this category.
+
+        A song gets one entry, however many of its releases the sources list.
+        Editors point at the single in one set and the album cut in another,
+        and two entries would make that song twice as likely to come up. The
+        best ranked release is the one kept.
         """
         if replace:
             PlaylistTrack.objects.filter(playlist=playlist).delete()
 
-        existing = set(
+        linked = list(
             PlaylistTrack.objects
             .filter(playlist=playlist)
-            .values_list('track_id', flat=True)
+            .values_list('track_id', 'track__norm_title', 'track__norm_artist')
         )
-        start = PlaylistTrack.objects.filter(playlist=playlist).count()
+        seen_ids = {track_id for track_id, _, _ in linked}
+        seen_songs = {(title, artist) for _, title, artist in linked if title}
+
+        new_tracks = []
+        for track in sorted(tracks, key=lambda t: -t.rank):
+            song = (track.norm_title, track.norm_artist)
+            if track.id in seen_ids or song in seen_songs:
+                continue
+            seen_ids.add(track.id)
+            # A title that normalises to nothing identifies no song.
+            if track.norm_title:
+                seen_songs.add(song)
+            new_tracks.append(track)
+
         new_entries = [
             PlaylistTrack(
-                playlist=playlist,
-                track=track,
-                order_in_playlist=start + offset,
+                playlist=playlist, track=track, order_in_playlist=len(linked) + offset,
             )
-            for offset, track in enumerate(
-                sorted(
-                    (t for t in tracks if t.id not in existing),
-                    key=lambda t: -t.rank,
-                )
-            )
+            for offset, track in enumerate(new_tracks)
         ]
         PlaylistTrack.objects.bulk_create(new_entries, ignore_conflicts=True)
         return len(new_entries)

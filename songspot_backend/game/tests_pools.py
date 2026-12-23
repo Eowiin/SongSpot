@@ -321,6 +321,24 @@ class RefreshCatalogSourcesTests(TestCase):
         refresh_catalog.Command._rank_songs(playlist)
         self.assertEqual(PlaylistTrack.objects.get(playlist=playlist).song_rank, 870_000)
 
+    def test_a_song_listed_under_two_releases_is_linked_once(self) -> None:
+        playlist = Playlist.objects.create(name='K-pop', category='kpop')
+        single = _track('Song')
+        album_cut = _release_of(single)
+        other = _track('Other')
+        linked = refresh_catalog.Command()._link(playlist, [album_cut, single, other])
+        self.assertEqual(linked, 2)
+        self.assertEqual(
+            set(PlaylistTrack.objects.filter(playlist=playlist).values_list('track_id', flat=True)),
+            {single.id, other.id},
+        )
+
+    def test_a_song_already_in_the_pool_is_not_added_under_another_release(self) -> None:
+        playlist = _stock('kpop', 'Song')
+        known = PlaylistTrack.objects.get(playlist=playlist).track
+        self.assertEqual(refresh_catalog.Command()._link(playlist, [_release_of(known)]), 0)
+        self.assertEqual(PlaylistTrack.objects.get(playlist=playlist).track, known)
+
     def test_a_long_playlist_is_read_to_the_end(self) -> None:
         deezer = MagicMock()
         deezer.get_playlist_tracks.side_effect = [
