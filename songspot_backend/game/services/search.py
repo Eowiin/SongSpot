@@ -6,7 +6,7 @@ from django.conf import settings
 from ..models import Artist, Track, SearchEnrichment
 from .matching import is_collab_credit, normalize_query
 from .search_index import Index, IndexUnavailable
-from .search_ranking import lexical_tier
+from .search_ranking import group_key, lexical_tier
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,18 @@ def search(
         matches = catalog._query_filter(query)
         local: list[Any] = catalog._candidates(matches, query) if matches else []
         rows = catalog._dedupe(rows+local, 400, query)
+        # No known song reads like this: the player may have mistyped one. Exact
+        # names stay first, ahead of the guesses at what was meant.
+        if not any(r.rank >= catalog.POPULAR_RANK and lexical_tier(r.title, r.artist, query) <= 4
+                   for r in rows):
+            close = catalog.close_matches(query)
+            if close:
+                exact = [r for r in rows if lexical_tier(r.title, r.artist, query) <= 1]
+                ordered = catalog._dedupe(close, catalog.TYPO_LIMIT, query)
+                shown: dict[Any, Track] = {}
+                for row in [*exact, *ordered, *rows]:
+                    shown.setdefault(group_key(row), row)
+                rows = list(shown.values())[:400]
     else:
         rows = [r for r in rows if not r.is_blocked]
         local = catalog._local_artists(query, 400)
