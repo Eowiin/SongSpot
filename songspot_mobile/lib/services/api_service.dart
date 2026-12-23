@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 import '../l10n/app_localizations.dart';
+import 'persistent_client.dart';
 import 'storage_service.dart';
 import 'search_updates.dart';
 
@@ -34,6 +36,7 @@ class ApiService {
   factory ApiService() => _instance;
 
   final StorageService _storageService = StorageService();
+  PersistentClient get _client => PersistentClient.shared;
 
   /// The token refresh in progress, shared by every request that gets a 401
   /// while it runs.
@@ -173,6 +176,12 @@ class ApiService {
     );
   }
 
+  /// A request that hangs may be on a dead connection: do not reuse it.
+  http.Response _onTimeout() {
+    _client.reset();
+    throw TimeoutException('No response', ApiConfig.timeout);
+  }
+
   Future<bool> _refreshAccessToken() =>
       _refreshInFlight ??= _refresh().whenComplete(() => _refreshInFlight = null);
 
@@ -180,7 +189,7 @@ class ApiService {
     try {
       final refreshToken = await _storageService.getRefreshToken();
       if (refreshToken == null) return false;
-      final response = await http.post(
+      final response = await _client.post(
         Uri.parse('${ApiConfig.baseUrl}${ApiConfig.authRefresh}'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'refresh': refreshToken}),
@@ -208,12 +217,12 @@ class ApiService {
         .replace(queryParameters: queryParameters);
     final headers = await _getHeaders(includeAuth: includeAuth);
     try {
-      var response = await http.get(uri, headers: headers).timeout(ApiConfig.timeout);
+      var response = await _client.get(uri, headers: headers).timeout(ApiConfig.timeout, onTimeout: _onTimeout);
       if (response.statusCode == 401 && includeAuth) {
         final refreshed = await _refreshAccessToken();
         if (refreshed) {
           final newHeaders = await _getHeaders(includeAuth: includeAuth);
-          response = await http.get(uri, headers: newHeaders).timeout(ApiConfig.timeout);
+          response = await _client.get(uri, headers: newHeaders).timeout(ApiConfig.timeout, onTimeout: _onTimeout);
         } else {
           throw ApiException('Session expired. Please login again.', statusCode: 401);
         }
@@ -234,16 +243,16 @@ class ApiService {
     final uri = Uri.parse('${ApiConfig.baseUrl}$endpoint');
     final headers = await _getHeaders(includeAuth: includeAuth);
     try {
-      var response = await http
+      var response = await _client
           .post(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
-          .timeout(ApiConfig.timeout);
+          .timeout(ApiConfig.timeout, onTimeout: _onTimeout);
       if (response.statusCode == 401 && includeAuth) {
         final refreshed = await _refreshAccessToken();
         if (refreshed) {
           final newHeaders = await _getHeaders(includeAuth: includeAuth);
-          response = await http
+          response = await _client
               .post(uri, headers: newHeaders, body: body != null ? jsonEncode(body) : null)
-              .timeout(ApiConfig.timeout);
+              .timeout(ApiConfig.timeout, onTimeout: _onTimeout);
         } else {
           throw ApiException('Session expired. Please login again.', statusCode: 401);
         }
@@ -264,16 +273,16 @@ class ApiService {
     final uri = Uri.parse('${ApiConfig.baseUrl}$endpoint');
     final headers = await _getHeaders(includeAuth: includeAuth);
     try {
-      var response = await http
+      var response = await _client
           .put(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
-          .timeout(ApiConfig.timeout);
+          .timeout(ApiConfig.timeout, onTimeout: _onTimeout);
       if (response.statusCode == 401 && includeAuth) {
         final refreshed = await _refreshAccessToken();
         if (refreshed) {
           final newHeaders = await _getHeaders(includeAuth: includeAuth);
-          response = await http
+          response = await _client
               .put(uri, headers: newHeaders, body: body != null ? jsonEncode(body) : null)
-              .timeout(ApiConfig.timeout);
+              .timeout(ApiConfig.timeout, onTimeout: _onTimeout);
         } else {
           throw ApiException('Session expired. Please login again.', statusCode: 401);
         }
@@ -294,16 +303,16 @@ class ApiService {
     final uri = Uri.parse('${ApiConfig.baseUrl}$endpoint');
     final headers = await _getHeaders(includeAuth: includeAuth);
     try {
-      var response = await http
+      var response = await _client
           .delete(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
-          .timeout(ApiConfig.timeout);
+          .timeout(ApiConfig.timeout, onTimeout: _onTimeout);
       if (response.statusCode == 401 && includeAuth) {
         final refreshed = await _refreshAccessToken();
         if (refreshed) {
           final newHeaders = await _getHeaders(includeAuth: includeAuth);
-          response = await http
+          response = await _client
               .delete(uri, headers: newHeaders, body: body != null ? jsonEncode(body) : null)
-              .timeout(ApiConfig.timeout);
+              .timeout(ApiConfig.timeout, onTimeout: _onTimeout);
         } else {
           throw ApiException('Session expired. Please login again.', statusCode: 401);
         }

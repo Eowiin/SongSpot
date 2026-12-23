@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:songspot_mobile/l10n/app_localizations.dart';
 import 'package:songspot_mobile/screens/settings/my_data_screen.dart';
+import 'package:songspot_mobile/services/persistent_client.dart';
 import 'package:songspot_mobile/widgets/gradient_button.dart';
 
 void main() {
@@ -51,17 +52,19 @@ void main() {
           ),
         );
 
-        // Invoke the same callback as a tap in a zone with a delayed HTTP client.
-        http.runWithClient(
-          () => tester
-              .widget<GradientButton>(find.byType(GradientButton))
-              .onPressed!(),
-          () => MockClient((request) {
-            requests++;
-            expect(request.url.path, '/api/auth/data/export/');
-            return response.future;
-          }),
-        );
+        final realClient = PersistentClient.shared;
+        addTearDown(() => PersistentClient.shared = realClient);
+        final delayed = MockClient((request) {
+          requests++;
+          expect(request.url.path, '/api/auth/data/export/');
+          return response.future;
+        });
+        PersistentClient.shared = PersistentClient(create: (_) => (delayed, () {}));
+
+        // The same callback as a tap.
+        tester
+            .widget<GradientButton>(find.byType(GradientButton))
+            .onPressed!();
         await tester.pump();
         expect(requests, 1);
         await tester.pumpWidget(const SizedBox.shrink());
