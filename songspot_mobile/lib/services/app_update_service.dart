@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../config/api_config.dart';
+import 'persistent_client.dart';
 
 /// A store release the installed app has to be updated to.
 class RequiredUpdate {
@@ -33,7 +33,7 @@ class AppUpdateService {
     final platform = _platformKey();
     if (platform == null) return null;
     try {
-      final response = await http
+      final response = await PersistentClient.shared
           .get(Uri.parse('${ApiConfig.baseUrl}${ApiConfig.appVersion}'))
           .timeout(_timeout);
       if (response.statusCode != 200) return null;
