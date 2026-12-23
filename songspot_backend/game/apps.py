@@ -5,4 +5,6 @@ class GameConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'game'
 
-    pass
+    def ready(self) -> None:
+        from .services import lookups
+        lookups.register()

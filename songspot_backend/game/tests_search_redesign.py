@@ -359,6 +359,79 @@ class PopularLaneTests(TestCase):
         self.assertEqual(len(rows), 5)
 
 
+class ShortWordsLaneTests(TestCase):
+    def _song(self, title: str, artist: str, rank: int) -> Track:
+        return Track.objects.create(title=title, artist=artist, rank=rank,
+                                    search_title=title.lower(), search_artist=artist.lower())
+
+    def test_popular_phrasing_matches_the_same_rows(self) -> None:
+        self._song('Do It', 'Act', 5)
+        self._song('It Goes', 'Dont', 5)
+        self._song('100% Yes', 'A_b', 5)
+        self._song('100 Yes', 'Acb', 5)
+        for query in ('do it', 'i do', 'it goes', 'nothing'):
+            plain = Track.objects.filter(cast(Q, catalog._query_filter(query)))
+            popular = Track.objects.filter(cast(Q, catalog._query_filter(query, prefix='trigram_startswith')))
+            self.assertEqual(set(plain), set(popular), query)
+        for field, value in (('title', '100%'), ('artist', 'A_')):
+            self.assertEqual(Track.objects.filter(**{f'{field}__trigram_startswith': value}).count(), 1)
+
+    def _timeouts(self, query: str) -> dict[str, int]:
+        seen: dict[str, int] = {}
+        real = catalog._bounded
+
+        def spy(rows: Any, lane: str, timeout_ms: int) -> list[Track]:
+            seen[lane] = timeout_ms
+            return real(rows, lane, timeout_ms)
+
+        with patch.object(catalog, '_bounded', spy):
+            catalog._candidates(cast(Q, catalog._query_filter(query)), query)
+        return seen
+
+    def test_full_lane_is_cut_short_only_with_popular_matches_in_hand(self) -> None:
+        self._song('Do It', 'Act', 10)
+        self.assertEqual(self._timeouts('do it')['matches'], catalog.MATCHES_LANE_TIMEOUT_MS)
+        self._song('Do It Again', 'Act', catalog.POPULAR_RANK)
+        self.assertEqual(self._timeouts('do it')['matches'], catalog.SHORT_WORDS_LANE_TIMEOUT_MS)
+        self.assertEqual(self._timeouts('do it again')['matches'], catalog.MATCHES_LANE_TIMEOUT_MS)
+
+
+@override_settings(SEARCH_BACKEND='postgres', SEARCH_ENRICHMENT_ENABLED=False)
+class TypoTests(TestCase):
+    def setUp(self) -> None:
+        if connection.vendor != 'postgresql':
+            self.skipTest('PostgreSQL trigrams required')
+        self.queen = self._song('Bohemian Rhapsody', 'Queen', 950000)
+        self.stromae = self._song('Alors on danse', 'Stromae', 950000)
+
+    def _song(self, title: str, artist: str, rank: int) -> Track:
+        return Track.objects.create(title=title, artist=artist, rank=rank)
+
+    def _search(self, query: str) -> list[Track]:
+        from game.services.search import search
+        return search('tracks', query, enqueue=False)['rows']
+
+    def test_mistyped_title_or_artist_is_found_at_once(self) -> None:
+        self.assertEqual(self._search('bohemian rapsody'), [self.queen])
+        self.assertEqual(self._search('stromea'), [self.stromae])
+
+    def test_exact_obscure_title_stays_first(self) -> None:
+        obscure = self._song('Bohemian Rapsody', 'Vocal Six', 100)
+        self.assertEqual(self._search('bohemian rapsody'), [obscure, self.queen])
+
+    def test_unrelated_and_blocked_tracks_are_not_suggested(self) -> None:
+        self.assertEqual(self._search('bohemian gravity'), [])
+        Artist.objects.create(deezer_id=7, name='Queen', is_blocked=True)
+        Track.objects.filter(pk=self.queen.pk).update(deezer_artist_id=7)
+        self.assertEqual(self._search('bohemian rapsody'), [])
+
+    def test_correct_spelling_does_not_run_the_typo_lane(self) -> None:
+        with patch.object(catalog, 'close_matches') as lane:
+            self.assertEqual(self._search('bohemian rhapsody'), [self.queen])
+            self._search('bohem')
+        lane.assert_not_called()
+
+
 class CompleteTitleArtistTests(TestCase):
     def test_repeated_title_artist_survives_popular_substring_candidates(self) -> None:
         artist = Artist.objects.create(deezer_id=18, name='NeS')

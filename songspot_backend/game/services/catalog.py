@@ -1120,24 +1120,31 @@ MAX_QUERY_TOKENS = 6
 TRIGRAM_MIN_CHARS = 3
 
 
-def _query_filter(query: str) -> Optional[Q]:
+def _query_filter(query: str, prefix: str = 'startswith') -> Optional[Q]:
+    """
+    The rows a query matches. `prefix` is the lookup for "starts with": the
+    popular pass swaps it for one its own index answers, see `_top_ranked`.
+    """
+    def starts(field: str, value: str) -> Q:
+        return Q(**{f'{field}__{prefix}': value})
+
     tokens = normalize_query(query).split()[:16]
     if not tokens:
         return None
     if all(len(t) < 3 for t in tokens):
         phrase = ' '.join(tokens)
-        matches = Q(search_title__startswith=phrase) | Q(search_artist__startswith=phrase)
+        matches = starts('search_title', phrase) | starts('search_artist', phrase)
         if len(tokens) > 1 and all(len(t) > 1 for t in tokens):
             crossed = Q()
             for token in tokens:
-                crossed &= Q(search_title__startswith=token) | Q(search_artist__startswith=token)
+                crossed &= starts('search_title', token) | starts('search_artist', token)
             matches |= crossed
         return matches
     combined = Q()
     for token in tokens:
         if len(token) < 3:
-            combined &= (Q(search_title__startswith=token) | Q(search_title__contains=' '+token)
-                         | Q(search_artist__startswith=token) | Q(search_artist__contains=' '+token))
+            combined &= (starts('search_title', token) | Q(search_title__contains=' '+token)
+                         | starts('search_artist', token) | Q(search_artist__contains=' '+token))
         else:
             # Full search fields retain every word in the original credits and
             # are maintained on import/save (and by PostgreSQL triggers).
@@ -1242,8 +1249,17 @@ def _deezer(max_wait: Optional[float] = None) -> DeezerService:
 MATCHES_LANE_TIMEOUT_MS = 3000
 WORD_PREFIX_LANE_TIMEOUT_MS = 1000
 POPULAR_LANE_TIMEOUT_MS = 1000
+# When every word has one or two letters (`do it`, `no me`) the full lane reads
+# hundreds of thousands of rows and mostly ran out its 3 s for nothing. With
+# popular matches already in hand it only gets a short chance to add to them.
+SHORT_WORDS_LANE_TIMEOUT_MS = 500
+TYPO_LANE_TIMEOUT_MS = 300
 
 LANE_LIMIT = 200
+
+# Shorter than this, one mistake is as likely to be another word.
+MIN_TYPO_CHARS = 4
+TYPO_LIMIT = 50
 
 # Tracks at or above this rank have their own small partial indexes (see
 # `search_backfill`, which builds them from this constant). About 2% of the
@@ -1252,7 +1268,10 @@ LANE_LIMIT = 200
 POPULAR_RANK = 400_000
 
 
-def _top_ranked(rows: QuerySet[Track], lane: str, timeout_ms: int) -> list[Track]:
+def _top_ranked(
+    rows: QuerySet[Track], lane: str, timeout_ms: int,
+    popular_rows: Optional[QuerySet[Track]] = None, topup_ms: Optional[int] = None,
+) -> list[Track]:
     """
     The best-ranked matches of a lane, reading the popular tracks first.
 
@@ -1262,12 +1281,19 @@ def _top_ranked(rows: QuerySet[Track], lane: str, timeout_ms: int) -> list[Track
     made it in, so the answer is the same and the full read is skipped. When
     they do not, the word is usually rare enough for the full lane to be quick,
     and if that still times out the popular matches are kept.
+
+    `popular_rows` is the same set of rows, phrased for the popular indexes.
+    `topup_ms` replaces `timeout_ms` once there are popular matches to show.
     """
     ordered = rows.order_by('-rank', 'id')
-    popular = _bounded(ordered.filter(rank__gte=POPULAR_RANK)[:LANE_LIMIT],
+    if popular_rows is None:
+        popular_rows = rows
+    popular = _bounded(popular_rows.order_by('-rank', 'id').filter(rank__gte=POPULAR_RANK)[:LANE_LIMIT],
                        f'{lane}_popular', POPULAR_LANE_TIMEOUT_MS)
     if len(popular) >= LANE_LIMIT:
         return popular
+    if popular and topup_ms is not None:
+        timeout_ms = topup_ms
     return _bounded(ordered[:LANE_LIMIT], lane, timeout_ms) or popular
 
 
@@ -1359,9 +1385,44 @@ def _candidates(matches: Q, query: str) -> list[Track]:
             if track.id not in seen:
                 local.append(track)
                 seen.add(track.id)
-    ranked = _top_ranked(base.filter(matches), 'matches', MATCHES_LANE_TIMEOUT_MS)
+    popular_matches = _query_filter(query, prefix='trigram_startswith')
+    only_short_words = all(len(token) < TRIGRAM_MIN_CHARS for token in tokens)
+    ranked = _top_ranked(
+        base.filter(matches), 'matches', MATCHES_LANE_TIMEOUT_MS,
+        popular_rows=base.filter(popular_matches) if popular_matches else None,
+        topup_ms=SHORT_WORDS_LANE_TIMEOUT_MS if only_short_words else None,
+    )
     local.extend(t for t in ranked if t.id not in seen)
     return local
+
+
+def close_matches(query: str) -> list[Track]:
+    """
+    Popular tracks whose title or artist is `query` with a typo in it.
+
+    Deezer corrects typos too, but only seconds later, and not at all when an
+    obscure track carries the misspelling: `bohemian rapsody` never led to
+    Queen. The trigram operator finds candidates in the popular index;
+    `typos.resembles` then drops the ones that merely share letters.
+    """
+    from django.db import connection
+    phrase = normalize_query(query)
+    if connection.vendor != 'postgresql' or len(phrase) < MIN_TYPO_CHARS:
+        return []
+    from django.db.models import BooleanField, FloatField
+    from django.db.models.expressions import RawSQL
+    blocked = Artist.objects.filter(is_blocked=True).values('deezer_id')
+    base = Track.objects.exclude(deezer_artist_id__in=blocked).filter(rank__gte=POPULAR_RANK)
+    found: dict[Any, Track] = {}
+    for field in ('search_title', 'search_artist'):
+        rows = base.alias(
+            is_close=RawSQL(f'"tracks"."{field}" %% %s', [phrase], output_field=BooleanField()),
+            closeness=RawSQL(f'similarity("tracks"."{field}", %s)', [phrase], output_field=FloatField()),
+        ).filter(is_close=True).order_by('-closeness', '-rank', 'id')[:TYPO_LIMIT]
+        for track in _bounded(rows, f'typo_{field}', TYPO_LANE_TIMEOUT_MS):
+            if typos.resembles(query, track.title, track.artist):
+                found.setdefault(track.pk, track)
+    return sorted(found.values(), key=lambda t: (-t.rank, str(t.pk)))
 
 
 def _dedupe(local: Iterable[Track], limit: int, query: str = '') -> list[Track]:
