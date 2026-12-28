@@ -34,6 +34,11 @@ automatically once approved) and promotes Play `internal` to `production`.
 Android starts at 20% of players. Once the release looks healthy, open it to
 everyone: `./release.sh prod --only android --rollout 1.0`.
 
+### Gems
+
+The script installs missing gems at the versions in `Gemfile.lock`. It never
+updates them: run `bundle update fastlane` in `ios/` and `android/` between releases.
+
 ### Release notes
 
 Both stores read `songspot_mobile/release_notes/<version>/fr-FR.txt` and

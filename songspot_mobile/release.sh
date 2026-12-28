@@ -38,6 +38,13 @@ while [ $# -gt 0 ]; do
 done
 [ "$command" = prod ] && [ -n "$part" ] && die "prod publishes the tested version, it cannot bump it"
 
+# Install missing gems before anything changes. Frozen: Gemfile.lock decides the
+# versions, updating them stays a manual step (bundle update).
+for platform in $platforms; do
+  (cd "$platform" && export BUNDLE_FROZEN=true && { bundle check >/dev/null 2>&1 || bundle install; }) ||
+    die "could not install the $platform gems"
+done
+
 [ -n "$part" ] && ./bump_version.sh "$part"
 version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)
 notes_dir="release_notes/$version"
