@@ -8,7 +8,7 @@
 #
 # Options:
 #   --only ios|android          one store only (e.g. to retry the one that failed)
-#   --rollout 1.0               Android: share of players who get the update (default 0.2)
+#   --rollout 0.2               Android: share of players who get the update (default 1.0, everyone)
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -23,7 +23,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 command="${1:-}"; [ $# -gt 0 ] && shift
 case "$command" in full|beta|prod) ;; *) usage ;; esac
 
-part="" platforms="ios android" rollout="0.2"
+part="" platforms="ios android" rollout="1.0"
 while [ $# -gt 0 ]; do
   case "$1" in
     major|minor|patch) part="$1"; shift ;;

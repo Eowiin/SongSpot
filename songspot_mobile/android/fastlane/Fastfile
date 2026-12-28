@@ -94,7 +94,7 @@ platform :android do
     )
   end
 
-  desc "Promote the internal build of the current version to production - no build. Options: rollout:1.0 (default 0.2), validate_only:true"
+  desc "Promote the internal build of the current version to production - no build. Options: rollout:0.2 (default 1.0), validate_only:true"
   lane :production do |options|
     upload_options = play_store_upload_options(release_notes: release_notes_by_locale)
     version = app_version_name
@@ -111,7 +111,7 @@ platform :android do
       track: "internal",
       track_promote_to: "production",
       version_code: latest_version_code_on(track: "internal"),
-      rollout: (options[:rollout] || "0.2").to_s,
+      rollout: (options[:rollout] || "1.0").to_s,
       validate_only: options[:validate_only] ? true : false,
       skip_upload_apk: true,
       skip_upload_aab: true,
