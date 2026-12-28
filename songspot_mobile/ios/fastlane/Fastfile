@@ -1,3 +1,5 @@
+import "../../release_notes/shared.rb"
+
 default_platform(:ios)
 
 platform :ios do
@@ -9,20 +11,6 @@ platform :ios do
       key_content: Base64.decode64(ENV["ASC_P8_FILE"]),
       duration: 1200
     )
-  end
-
-  private_lane :localized_release_notes do
-    {
-      "en-US" => (ENV["RELEASE_NOTES_EN"] || "Bug fixes and performance improvements").strip,
-      "fr-FR" => (ENV["RELEASE_NOTES_FR"] || "Corrections de bugs et ameliorations des performances").strip
-    }
-  end
-
-  private_lane :localized_testflight_build_info do |options|
-    notes = options[:release_notes] || localized_release_notes
-    notes.each_with_object({}) do |(locale, text), build_info|
-      build_info[locale] = { whats_new: text }
-    end
   end
 
   private_lane :build_ipa do
@@ -78,66 +66,42 @@ platform :ios do
     lane_context[SharedValues::IPA_OUTPUT_PATH]
   end
 
-  private_lane :upload_to_store do |options|
-    destination = options[:destination]
-    ipa_path = options[:ipa]
-    changelog = options[:changelog]
-    localized_build_info = options[:localized_build_info] || {}
-    app_store_options = options[:app_store_options] || {}
-
-    UI.user_error!("ipa path is required") if ipa_path.nil?
-    UI.user_error!("destination must be :testflight or :app_store") unless [:testflight, :app_store].include?(destination)
-
-    setup_asc_key
-
-    case destination
-    when :testflight
-      upload_to_testflight(
-        ipa: ipa_path,
-        changelog: changelog,
-        localized_build_info: localized_build_info
-      )
-    when :app_store
-      upload_to_app_store(
-        { ipa: ipa_path }.merge(app_store_options)
-      )
-    end
-  end
-
   desc "Build and distribute to TestFlight."
   lane :testflight do
+    # Read first: a missing note must fail before the build, not after it.
+    notes = release_notes_by_locale
     ipa_path = build_ipa
-    release_notes = localized_release_notes
-    upload_to_store(
-      destination: :testflight,
+    upload_to_testflight(
       ipa: ipa_path,
-      changelog: release_notes["en-US"],
-      localized_build_info: localized_testflight_build_info(
-        release_notes: release_notes
-      )
+      changelog: notes["en-GB"],
+      localized_build_info: notes.transform_values { |text| { whats_new: text } }
     )
   end
 
-  desc "Build and submit to App Store review with manual release."
-  lane :app_store do
-    ipa_path = build_ipa
-    release_notes = localized_release_notes
-    upload_to_store(
-      destination: :app_store,
-      ipa: ipa_path,
-      app_store_options: {
-        # skip_metadata must stay false: it gates deliver's whole metadata step,
-        # and release_notes (-> whatsNew) is uploaded by that step. Apple rejects
-        # a review submission for an update with no whatsNew value.
-        skip_metadata: false,
-        # Skip deliver's HTML metadata preview + confirmation prompt.
-        force: true,
-        skip_screenshots: true,
-        precheck_include_in_app_purchases: false,
-        release_notes: release_notes,
-        submit_for_review: true,
-        automatic_release: false
-      }
+  desc "Submit the TestFlight build of the current version to App Store review - no build"
+  lane :production do
+    notes = release_notes_by_locale
+    version = app_version_name
+    setup_asc_key
+
+    build_number = latest_testflight_build_number(version: version, initial_build_number: 0).to_i
+    UI.user_error!("No TestFlight build for version #{version}") if build_number.zero?
+    UI.message("Submitting #{version} (#{build_number})")
+
+    upload_to_app_store(
+      app_version: version,
+      build_number: build_number.to_s,
+      skip_binary_upload: true,
+      # skip_metadata must stay false: release notes are part of that step, and
+      # Apple rejects an update submitted without them.
+      skip_metadata: false,
+      skip_screenshots: true,
+      # Skip deliver's HTML metadata preview + confirmation prompt.
+      force: true,
+      precheck_include_in_app_purchases: false,
+      release_notes: notes,
+      submit_for_review: true,
+      automatic_release: true
     )
   end
 end

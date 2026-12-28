@@ -152,38 +152,12 @@ bundle exec fastlane run validate_app_store_connect_api_key
 
 ## Step 4: Deploy
 
-```bash
-cd songspot_mobile/ios
+See [RELEASES.md](RELEASES.md): `songspot_mobile/release.sh` runs these lanes for both stores.
 
-# Upload to TestFlight for testing
-bundle exec fastlane testflight
-
-# Build and release directly to the App Store
-bundle exec fastlane app_store
-```
-
-`testflight` will:
-1. Authenticate with App Store Connect
-2. Fetch the latest TestFlight build number
-3. Increment the build number
-4. Build the IPA file
-5. Upload to TestFlight
-
-## Available Lanes
-
-### `testflight`
-Builds and uploads to TestFlight for internal/external testing.
-
-```bash
-bundle exec fastlane testflight
-```
-
-### `app_store`
-Builds, uploads, and submits directly to the App Store for review with automatic release.
-
-```bash
-bundle exec fastlane app_store
-```
+| Lane | Does |
+|---|---|
+| `testflight` | Builds and uploads to TestFlight |
+| `production` | Submits the TestFlight build of the current version to review, no rebuild |
 
 ## Troubleshooting
 
@@ -300,66 +274,15 @@ bundle install
 
 ## Step 5: Deploy
 
-```bash
-cd songspot_mobile/android
+See [RELEASES.md](RELEASES.md): `songspot_mobile/release.sh` runs these lanes for both stores.
 
-# Option A: build and release directly to Play Store
-bundle exec fastlane play_store
+| Lane | Does |
+|---|---|
+| `internal` | Builds and uploads to internal testing |
+| `production` | Promotes the internal build of the current version to production, no rebuild |
 
-# Option B: gradual rollout through testing tracks
-bundle exec fastlane internal       # build + upload to internal testing
-bundle exec fastlane closed_testing # promote internal → closed testing (alpha)
-bundle exec fastlane production     # promote closed testing → production
-```
-
-## Available Lanes
-
-### `play_store`
-Builds the AAB and uploads it **directly to production**. Use this when you want to skip testing tracks.
-
-```bash
-bundle exec fastlane play_store
-```
-
-### `internal`
-Builds the AAB and uploads it to the **internal testing** track.
-
-```bash
-bundle exec fastlane internal
-```
-
-### `closed_testing`
-Promotes the current internal build to the **closed testing (alpha)** track — no rebuild needed.
-
-```bash
-bundle exec fastlane closed_testing
-```
-
-### `production`
-Promotes the current closed testing build to **production** — no rebuild needed.
-
-```bash
-bundle exec fastlane production
-```
-
-## Deployment Flow
-
-```
-# Direct
-play_store (build + production)
-
-# Gradual
-internal (build) → closed_testing (promote to alpha) → production (promote to production)
-```
-
-## Versioning
-
-`versionCode` and `versionName` are read from `pubspec.yaml` via Flutter's Gradle plugin. Increment the version there before running `beta`:
-
-```yaml
-# pubspec.yaml
-version: 1.0.1+2   # versionName=1.0.1, versionCode=2
-```
+`bundle exec fastlane production validate_only:true` checks a promotion with
+Google Play without publishing it.
 
 ## Troubleshooting
 

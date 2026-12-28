@@ -7,68 +7,61 @@ Version format in `pubspec.yaml`: **`major.minor.patch+build`**
 | `major` | Breaking redesign | 1.x.x → 2.0.0 |
 | `minor` | New feature | 1.1.x → 1.2.0 |
 | `patch` | Bug fix | 1.1.0 → 1.1.1 |
-| `+build` | Auto-incremented on every deploy | +3 → +4 |
+| `+build` | Incremented by each bump | +3 → +4 |
 
 ---
 
-## Deploy (Fastlane)
+## Deploy
 
-Version bumping is **automatic** — no need to run anything before deploying.
-
-### iOS
+One script releases both stores, from `songspot_mobile/`:
 
 ```bash
-cd songspot_mobile/ios
+./release.sh beta patch    # bump, build, upload to TestFlight + Play internal
+./release.sh prod          # once tested: same builds to production, no rebuild
 
-fastlane testflight              # patch bump → TestFlight
-fastlane testflight bump:minor   # minor bump → TestFlight
-fastlane app_store bump:minor    # minor bump → App Store (direct)
+./release.sh full patch    # both steps in one go
 ```
 
-> iOS build number is fetched from TestFlight and auto-incremented (independent of pubspec).
+| Option | Effect |
+|---|---|
+| `patch` / `minor` / `major` | Bumps `pubspec.yaml` first. Leave it out to keep the current version. |
+| `--only ios` / `--only android` | One store only, e.g. to retry the one that failed |
+| `--rollout 1.0` | Android: share of players who get the update (default: 0.2, i.e. 20%) |
 
-### Android
+`prod` asks for confirmation, submits the iOS build to review (released
+automatically once approved) and promotes Play `internal` to `production`.
 
-```bash
-cd songspot_mobile/android
+Android starts at 20% of players. Once the release looks healthy, open it to
+everyone: `./release.sh prod --only android --rollout 1.0`.
 
-fastlane internal                # patch bump → Internal Testing
-fastlane internal bump:minor     # minor bump → Internal Testing
+### Gems
 
-# After testing — promote without rebuilding:
-fastlane closed_testing          # Internal → Alpha (closed test)
-fastlane production              # Alpha → Production
-```
+The script installs missing gems at the versions in `Gemfile.lock`. It never
+updates them: run `bundle update fastlane` in `ios/` and `android/` between releases.
 
----
+### Release notes
 
-## Typical release flow
+Both stores read `songspot_mobile/release_notes/<version>/fr-FR.txt` and
+`en-GB.txt`, 500 characters at most (Google Play's limit). The script opens
+`$EDITOR` when they are missing. Commit them with the version bump.
 
-```
-1. fastlane testflight bump:minor    (iOS — new feature)
-2. fastlane internal bump:minor      (Android — new feature)
-   → test both on devices
-3. fastlane app_store                (iOS — submit for review)
-4. fastlane closed_testing           (Android — promote to alpha)
-   fastlane production               (Android — promote to production)
-```
+The locales must match the store listings. When a language is added to a
+listing, add it to `release_notes/shared.rb` and `release.sh`.
 
----
+### Build numbers
 
-## Manual version bump (without deploying)
+Each store's build number is its latest one + 1, whatever `pubspec.yaml` says.
 
-```bash
-# From repo root:
-./bump_version.sh patch   # 1.1.0+2 → 1.1.1+3
-./bump_version.sh minor   # 1.1.0+2 → 1.2.0+3
-./bump_version.sh major   # 1.1.0+2 → 2.0.0+3
-```
+### After the release
+
+Once a store serves the version to everyone, set it in the Django admin
+(App release). Doing so earlier locks out players who cannot update yet.
 
 ---
 
 ## CI (GitHub Actions — future)
 
-When adding mobile CI, pass the `bump:` parameter as a workflow input:
+When adding mobile CI, pass the bump as a workflow input:
 
 ```yaml
 # .github/workflows/deploy-ios.yml
@@ -85,7 +78,7 @@ jobs:
   deploy:
     steps:
       - uses: actions/checkout@v4
-      - run: cd songspot_mobile/ios && fastlane testflight bump:${{ inputs.bump }}
+      - run: cd songspot_mobile && ./release.sh beta ${{ inputs.bump }} --only ios
 ```
 
 Required secrets for iOS CI: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_P8_FILE`
