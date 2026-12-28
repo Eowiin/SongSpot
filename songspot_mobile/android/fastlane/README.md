@@ -23,37 +23,13 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 Build and upload to internal testing track.
 
-### android beta
-
-```sh
-[bundle exec] fastlane android beta
-```
-
-Build and upload to internal testing track for beta validation.
-
-### android closed_testing
-
-```sh
-[bundle exec] fastlane android closed_testing
-```
-
-Promote internal track to closed testing (alpha) - no build
-
 ### android production
 
 ```sh
 [bundle exec] fastlane android production
 ```
 
-Promote closed testing (alpha) track to production - no build
-
-### android play_store
-
-```sh
-[bundle exec] fastlane android play_store
-```
-
-Build, upload to internal, then promote straight to production.
+Promote the internal build of the current version to production - no build. Options: rollout:1.0 (default 0.2), validate_only:true
 
 ----
 

@@ -23,13 +23,13 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 Build and distribute to TestFlight.
 
-### ios app_store
+### ios production
 
 ```sh
-[bundle exec] fastlane ios app_store
+[bundle exec] fastlane ios production
 ```
 
-Build and submit to App Store review with manual release.
+Submit the TestFlight build of the current version to App Store review - no build
 
 ----
 
