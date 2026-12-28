@@ -1,0 +1,6 @@
+What's new in 2.3.7:
+• Many more songs in the K-pop category
+• Faster search, even with short or very common words
+• Typos are corrected more quickly in search
+• Songs released in several versions no longer come up twice as often
+• Faster connection to our servers, especially if you play from far away
