@@ -1,3 +1,5 @@
+import "../../release_notes/shared.rb"
+
 default_platform(:android)
 
 platform :android do
@@ -31,7 +33,7 @@ platform :android do
   private_lane :play_store_upload_options do |options|
     require "fileutils"
 
-    release_notes = options[:release_notes] || localized_release_notes
+    release_notes = options[:release_notes]
     metadata_path = File.expand_path(
       "../../build/fastlane/play_store_metadata/#{Time.now.utc.strftime('%Y%m%d%H%M%S')}",
       __dir__
@@ -49,13 +51,6 @@ platform :android do
       skip_upload_metadata: true,
       skip_upload_images: true,
       skip_upload_screenshots: true
-    }
-  end
-
-  private_lane :localized_release_notes do
-    {
-      "en-US" => (ENV["RELEASE_NOTES_EN"] || "Bug fixes and performance improvements").strip,
-      "fr-FR" => (ENV["RELEASE_NOTES_FR"] || "Corrections de bugs et ameliorations des performances").strip
     }
   end
 
@@ -87,9 +82,9 @@ platform :android do
 
   desc "Build and upload to internal testing track."
   lane :internal do
+    # Read first: a missing note must fail before the build, not after it.
+    upload_options = play_store_upload_options(release_notes: release_notes_by_locale)
     build = build_aab
-    release_notes = localized_release_notes
-    upload_options = play_store_upload_options(release_notes: release_notes)
     upload_to_play_store(
       track: "internal",
       aab: build[:aab_path],
@@ -99,52 +94,27 @@ platform :android do
     )
   end
 
-  desc "Build and upload to internal testing track for beta validation."
-  lane :beta do
-    internal
-  end
+  desc "Promote the internal build of the current version to production - no build. Options: rollout:1.0 (default 0.2), validate_only:true"
+  lane :production do |options|
+    upload_options = play_store_upload_options(release_notes: release_notes_by_locale)
+    version = app_version_name
+    names = google_play_track_release_names(
+      package_name: "com.songspot.app",
+      track: "internal",
+      json_key: "fastlane/google-play-key.json"
+    )
+    unless names.include?(version)
+      UI.user_error!("Internal track holds #{names.join(', ')}, not #{version}")
+    end
 
-  desc "Promote internal track to closed testing (alpha) - no build"
-  lane :closed_testing do
-    release_notes = localized_release_notes
-    upload_options = play_store_upload_options(release_notes: release_notes)
     upload_to_play_store(
       track: "internal",
-      track_promote_to: "alpha",
+      track_promote_to: "production",
       version_code: latest_version_code_on(track: "internal"),
-      **upload_options
-    )
-  end
-
-  desc "Promote closed testing (alpha) track to production - no build"
-  lane :production do
-    release_notes = localized_release_notes
-    upload_options = play_store_upload_options(release_notes: release_notes)
-    upload_to_play_store(
-      track: "alpha",
-      track_promote_to: "production",
-      version_code: latest_version_code_on(track: "alpha"),
-      **upload_options
-    )
-  end
-
-  desc "Build, upload to internal, then promote straight to production."
-  lane :play_store do
-    build = build_aab
-    release_notes = localized_release_notes
-    upload_options = play_store_upload_options(release_notes: release_notes)
-    upload_to_play_store(
-      track: "internal",
-      aab: build[:aab_path],
-      version_code: build[:version_code],
-      release_status: "completed",
-      **upload_options
-    )
-    upload_to_play_store(
-      track: "internal",
-      track_promote_to: "production",
-      version_code: build[:version_code],
-      rollout: "1.0",
+      rollout: (options[:rollout] || "0.2").to_s,
+      validate_only: options[:validate_only] ? true : false,
+      skip_upload_apk: true,
+      skip_upload_aab: true,
       **upload_options
     )
   end
