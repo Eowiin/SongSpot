@@ -29,7 +29,7 @@ Build and upload to internal testing track.
 [bundle exec] fastlane android production
 ```
 
-Promote the internal build of the current version to production - no build. Options: rollout:1.0 (default 0.2), validate_only:true
+Promote the internal build of the current version to production - no build. Options: rollout:0.2 (default 1.0), validate_only:true
 
 ----
 

@@ -81,6 +81,18 @@ class NormalizeTitleTests(SimpleTestCase):
             normalize_title('Undertale - Megalovania (Epic Version)'), 'undertale megalovania',
         )
 
+    def test_ver_suffixes_between_dashes(self) -> None:
+        for release, song in [
+            ('Danger -Japanese Ver.-', 'Danger'),
+            ('JUST ONE DAY -Japanese Ver. Extended-', 'Just One Day'),
+            ('NEMONEMO - Japanese Ver. -', 'NEMONEMO'),
+            ('LOVE DIVE -Japanese version-', 'LOVE DIVE'),
+        ]:
+            with self.subTest(release=release):
+                self.assertEqual(normalize_title(release), normalize_title(song))
+        # "ver" is a verb here, not an edition.
+        self.assertEqual(normalize_title('Medley - Quiero Ver'), 'medley quiero ver')
+
     def test_live_album_names_do_not_make_a_variant(self) -> None:
         # The live album is often the hit recording; it must stay playable.
         from game.services.matching import is_variant_title
@@ -140,6 +152,38 @@ class VariantAndJunkTests(SimpleTestCase):
         self.assertTrue(is_junk_artist('Karaoke Kings'))
         self.assertTrue(is_junk_artist('The Beatles Tribute Band'))
         self.assertFalse(is_junk_artist('The Weeknd'))
+
+
+class AlbumPositionTests(SimpleTestCase):
+    """BTS release a short intro or outro, then the same song in full."""
+
+    def _matches(self, answer: str, guess: str, guess_artist: str = 'BTS') -> bool:
+        return answer_matches(
+            answer_deezer_id=1,
+            answer_norm_title=normalize_title(answer),
+            answer_norm_artist='bts',
+            answer_artist_deezer_id=6982223,
+            guess_deezer_id=2,
+            guess_norm_title=normalize_title(guess),
+            guess_norm_artist=normalize_artist(guess_artist),
+            guess_artist_deezer_id=None,
+        )
+
+    def test_the_full_version_and_the_outro_are_one_song(self) -> None:
+        for short, full in [
+            ('Outro: House of Cards', 'House of Cards (Full Length Edition)'),
+            ('Intro: Serendipity', 'Serendipity (Full Length Edition)'),
+            ('Outro: Tear', 'Tear'),
+        ]:
+            with self.subTest(short=short):
+                self.assertTrue(self._matches(short, full))
+                self.assertTrue(self._matches(full, short))
+
+    def test_different_songs_stay_different(self) -> None:
+        self.assertFalse(self._matches('Intro: Persona', 'Outro: Persona'))
+        self.assertFalse(self._matches('Outro: Tear', 'Outro: Ego'))
+        self.assertFalse(self._matches('Intro', 'Outro'))
+        self.assertFalse(self._matches('Outro: Tear', 'Tear', guess_artist='Someone Else'))
 
 
 class AnswerMatchesTests(SimpleTestCase):

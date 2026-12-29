@@ -94,6 +94,18 @@ def _dash_suffix(words: str) -> 're.Pattern[str]':
 _VARIANT_SUFFIX_RE = _dash_suffix(_VARIANT_WORDS)
 _RELEASE_SUFFIX_RE = _dash_suffix(_VARIANT_WORDS + '|' + _RELEASE_WORDS)
 
+# "Danger -Japanese Ver.-", "NEMONEMO - Japanese Ver. -": how Japanese and
+# Korean releases name an edition. "ver" is also a Spanish and Portuguese verb,
+# so it only counts with its full stop or before a closing dash.
+_VER_SUFFIX_RE = re.compile(
+    r'\s+-\s*[^-]{0,40}?\b(?:ver(?:sion)?\b[^-]*-|ver\.)\s*$',
+    re.IGNORECASE,
+)
+
+# "Outro: Tear" and "Tear" are one BTS song: the album opener or closer, later
+# released in full. Matched on normalised titles, see `_same_title`.
+_ALBUM_POSITION_RE = re.compile(r'^(?:intro|outro|interlude|prologue|epilogue)\s+(?=\S)')
+
 # Featured guests, parenthesised or not: "(feat. X)", "ft. X", "avec X".
 # Artist credits only: see _TITLE_FEAT_RE for titles.
 _FEAT_RE = re.compile(
@@ -156,7 +168,8 @@ def normalize_title(title: Optional[str]) -> str:
     if not title:
         return ''
 
-    working = _RELEASE_SUFFIX_RE.sub('', title)
+    working = _VER_SUFFIX_RE.sub('', title)
+    working = _RELEASE_SUFFIX_RE.sub('', working)
     working = _TITLE_FEAT_RE.sub(' ', working)
     working = _BRACKETS_RE.sub(' ', working)
 
@@ -270,6 +283,20 @@ def is_collab_credit(name: str, picture_url: Optional[str]) -> bool:
     return bool(_CREDIT_SEPARATOR_RE.search(name))
 
 
+def _same_title(answer: str, guess: str) -> bool:
+    """
+    Compare normalised titles, letting *one* side carry an album position.
+
+    Only one: "Intro: Happy Birthday" and "Outro: Happy Birthday" are two
+    tracks. Kept out of `normalize_title` so the two stay separate in search.
+    """
+    return (
+        answer == guess
+        or _ALBUM_POSITION_RE.sub('', answer) == guess
+        or answer == _ALBUM_POSITION_RE.sub('', guess)
+    )
+
+
 def answer_matches(
     *,
     answer_deezer_id: Optional[int],
@@ -296,7 +323,7 @@ def answer_matches(
     if not answer_norm_title or not guess_norm_title:
         return False
 
-    if answer_norm_title != guess_norm_title:
+    if not _same_title(answer_norm_title, guess_norm_title):
         return False
 
     if answer_norm_artist and answer_norm_artist == guess_norm_artist:

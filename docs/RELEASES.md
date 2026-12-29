@@ -26,13 +26,15 @@ One script releases both stores, from `songspot_mobile/`:
 |---|---|
 | `patch` / `minor` / `major` | Bumps `pubspec.yaml` first. Leave it out to keep the current version. |
 | `--only ios` / `--only android` | One store only, e.g. to retry the one that failed |
-| `--rollout 1.0` | Android: share of players who get the update (default: 0.2, i.e. 20%) |
+| `--rollout 0.2` | Android: share of players who get the update (default: 1.0, i.e. everyone) |
 
 `prod` asks for confirmation, submits the iOS build to review (released
 automatically once approved) and promotes Play `internal` to `production`.
 
-Android starts at 20% of players. Once the release looks healthy, open it to
-everyone: `./release.sh prod --only android --rollout 1.0`.
+Android goes to every player at once. For a risky release, start smaller with
+`--rollout 0.2`, then open it to everyone before the next release:
+`./release.sh prod --only android`. A release that replaces an unfinished
+rollout leaves the other players on the last version that reached 100%.
 
 ### Gems
 
