@@ -1253,6 +1253,11 @@ POPULAR_LANE_TIMEOUT_MS = 1000
 # hundreds of thousands of rows and mostly ran out its 3 s for nothing. With
 # popular matches already in hand it only gets a short chance to add to them.
 SHORT_WORDS_LANE_TIMEOUT_MS = 500
+# Same idea for any other words, once the popular matches alone fill the 30 rows
+# shown twice over. With fewer the full lane keeps its time: `all to well` has 4
+# popular matches, and what the player wants is among the others.
+ENOUGH_POPULAR = 60
+ENOUGH_POPULAR_LANE_TIMEOUT_MS = 1000
 TYPO_LANE_TIMEOUT_MS = 300
 
 LANE_LIMIT = 200
@@ -1284,6 +1289,7 @@ def _top_ranked(
 
     `popular_rows` is the same set of rows, phrased for the popular indexes.
     `topup_ms` replaces `timeout_ms` once there are popular matches to show.
+    Without it, the full read is still cut short past ENOUGH_POPULAR of them.
     """
     ordered = rows.order_by('-rank', 'id')
     if popular_rows is None:
@@ -1294,6 +1300,8 @@ def _top_ranked(
         return popular
     if popular and topup_ms is not None:
         timeout_ms = topup_ms
+    elif len(popular) >= ENOUGH_POPULAR:
+        timeout_ms = min(timeout_ms, ENOUGH_POPULAR_LANE_TIMEOUT_MS)
     return _bounded(ordered[:LANE_LIMIT], lane, timeout_ms) or popular
 
 
