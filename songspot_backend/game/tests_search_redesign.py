@@ -395,6 +395,13 @@ class ShortWordsLaneTests(TestCase):
         self.assertEqual(self._timeouts('do it')['matches'], catalog.SHORT_WORDS_LANE_TIMEOUT_MS)
         self.assertEqual(self._timeouts('do it again')['matches'], catalog.MATCHES_LANE_TIMEOUT_MS)
 
+    def test_full_lane_is_cut_short_once_popular_matches_are_plenty(self) -> None:
+        for i in range(catalog.ENOUGH_POPULAR - 1):
+            self._song(f'Maniac {i}', 'Act', catalog.POPULAR_RANK + i)
+        self.assertEqual(self._timeouts('maniac')['matches'], catalog.MATCHES_LANE_TIMEOUT_MS)
+        self._song('Maniac Again', 'Act', catalog.POPULAR_RANK)
+        self.assertEqual(self._timeouts('maniac')['matches'], catalog.ENOUGH_POPULAR_LANE_TIMEOUT_MS)
+
 
 @override_settings(SEARCH_BACKEND='postgres', SEARCH_ENRICHMENT_ENABLED=False)
 class TypoTests(TestCase):
